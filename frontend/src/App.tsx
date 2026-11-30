@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Layout from "./components/Layout";
 import Toaster from "./components/Toaster";
-import NovaColeta from "./pages/NovaColeta";
-import Painel from "./pages/Painel";
-import Animais from "./pages/Animais";
-import Pontos from "./pages/Pontos";
-import Ajustes from "./pages/Ajustes";
-import Modelo from "./pages/Modelo";
-import Passagem from "./pages/Passagem";
 import NaMao from "./pages/NaMao";
+
+// Só a tela de pesar na mão vem no carregamento inicial. As outras (o Painel
+// traz a biblioteca de gráficos, que é pesada) só são baixadas quando abertas:
+// o app abre mais rápido e gasta menos memória em celular simples.
+const Passagem = lazy(() => import("./pages/Passagem"));
+const NovaColeta = lazy(() => import("./pages/NovaColeta"));
+const Painel = lazy(() => import("./pages/Painel"));
+const Animais = lazy(() => import("./pages/Animais"));
+const Pontos = lazy(() => import("./pages/Pontos"));
+const Ajustes = lazy(() => import("./pages/Ajustes"));
+const Modelo = lazy(() => import("./pages/Modelo"));
 import { APP_NAME } from "./lib/brand";
 import { unsavedWork, setUnsavedWork } from "./lib/navGuard";
 import { localSettings } from "./lib/queue";
@@ -67,7 +71,9 @@ export default function App() {
 
   return (
     <Layout route={route}>
-      {PAGES[route].render()}
+      <Suspense fallback={<p role="status" style={{ padding: 16 }}>Abrindo…</p>}>
+        {PAGES[route].render()}
+      </Suspense>
       <Toaster />
     </Layout>
   );

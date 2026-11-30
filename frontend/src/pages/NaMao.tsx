@@ -195,8 +195,14 @@ export default function NaMao() {
     ctx.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cw, ch);
 
     const q = quickQuality(canvas);
-    if (q.isBlurry || q.isDark) return null;
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    const blob =
+      q.isBlurry || q.isDark
+        ? null
+        : await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    // Libera a memória da imagem já (em celular simples, 3 quadros Full HD
+    // seguidos podem travar o navegador).
+    canvas.width = 0;
+    canvas.height = 0;
     if (!blob) return null;
     return {
       blob,

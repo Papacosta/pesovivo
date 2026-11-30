@@ -23,6 +23,7 @@ export function quickQuality(canvas: HTMLCanvasElement): QuickQuality {
   }
   ctx.drawImage(canvas, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h).data;
+  small.width = 0; // libera a memória do canvas auxiliar
 
   // Escala de cinza
   const gray = new Float32Array(w * h);
