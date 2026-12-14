@@ -4,8 +4,11 @@
  * - Sem informar distância e sem objeto de referência: o servidor estima a
  *   distância pelo ângulo do celular (giroscópio) + altura em que a pessoa
  *   segura o celular (ajuste feito uma vez) + onde os cascos tocam o chão.
- * - Zoom 1×–5× para não precisar chegar perto. O zoom de cada foto é
- *   registrado e entra na conta (zoom muda o tamanho em pixels, não o animal).
+ * - Zoom 1×–5× para não precisar chegar perto: botões ou pinça (dois dedos)
+ *   em cima da imagem. A pinça mexe só no zoom da câmera, nunca no app.
+ *   O zoom de cada foto é registrado e entra na conta (zoom muda o tamanho
+ *   em pixels, não o animal).
+ * - Depois de fotografar, a última foto aparece para conferir o enquadramento.
  * - Um toque tira uma rajada de 3 quadros; os tremidos são descartados e o
  *   peso é a mediana dos que sobram.
  *
@@ -36,6 +39,8 @@ import PassageResults, { type QueuedPassageSummary } from "../components/Passage
 import type { Passage, PassageQueuedFrame } from "../types";
 
 const ZOOM_LEVELS = [1, 2, 3, 5];
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 5;
 const BURST_FRAMES = 3;
 const BURST_INTERVAL_MS = 250;
 const MAX_ROLL_DEG = 15;
@@ -56,6 +61,9 @@ interface Tilt {
 
 export default function NaMao() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const zoomSeq = useRef(0);
+  const [lastShot, setLastShot] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -161,7 +169,9 @@ export default function NaMao() {
   }
 
   // ---------------- zoom ----------------
-  async function chooseZoom(level: number) {
+  async function chooseZoom(requested: number) {
+    const level = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, requested)) * 10) / 10;
+    const seq = ++zoomSeq.current;
     const track = getVideoTrack();
     const caps = (track?.getCapabilities?.() ?? {}) as { zoom?: { min: number; max: number } };
     let hardware = 1;
@@ -175,8 +185,84 @@ export default function NaMao() {
         hardware = 1;
       }
     }
+    // Uma chamada mais nova (pinça rápida) já passou na frente: ignora esta.
+    if (seq !== zoomSeq.current) return;
     setZoom({ level, hardware, crop: Math.max(1, level / hardware) });
   }
+
+  // Pinça (dois dedos) em cima da imagem = zoom da câmera, não do app.
+  const zoomLevelRef = useRef(zoom.level);
+  zoomLevelRef.current = zoom.level;
+  const chooseZoomRef = useRef(chooseZoom);
+  chooseZoomRef.current = chooseZoom;
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el) return;
+    let startDist = 0;
+    let startLevel = 1;
+    let lastApply = 0;
+    let pending: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const apply = (lvl: number) => {
+      // No máximo ~10 ajustes por segundo: a câmera não acompanha mais que isso.
+      pending = lvl;
+      const wait = 100 - (performance.now() - lastApply);
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        lastApply = performance.now();
+        if (pending !== null) void chooseZoomRef.current(pending);
+        pending = null;
+      }, Math.max(0, wait));
+    };
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        startDist = dist(e.touches);
+        startLevel = zoomLevelRef.current;
+      }
+    };
+    const onMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      if (startDist <= 0) {
+        startDist = dist(e.touches);
+        startLevel = zoomLevelRef.current;
+        return;
+      }
+      apply(startLevel * (dist(e.touches) / startDist));
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) startDist = 0;
+    };
+    // iPhone (Safari) usa "gesture*" para dar zoom na página: bloqueia aqui.
+    const stopGesture = (e: Event) => e.preventDefault();
+    el.addEventListener("touchstart", onStart, { passive: false });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    el.addEventListener("gesturestart", stopGesture);
+    el.addEventListener("gesturechange", stopGesture);
+    el.addEventListener("gestureend", stopGesture);
+    return () => {
+      if (timer) clearTimeout(timer);
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+      el.removeEventListener("gesturestart", stopGesture);
+      el.removeEventListener("gesturechange", stopGesture);
+      el.removeEventListener("gestureend", stopGesture);
+    };
+  }, []);
+
+  // Libera a memória da prévia anterior.
+  useEffect(() => {
+    return () => {
+      if (lastShot) URL.revokeObjectURL(lastShot);
+    };
+  }, [lastShot]);
 
   // ---------------- foto ----------------
   async function grabFrame(): Promise<PassageQueuedFrame | null> {
@@ -257,6 +343,7 @@ export default function NaMao() {
         frames,
       });
       setEarTag("");
+      setLastShot(URL.createObjectURL(frames[0].blob));
 
       if (!navigator.onLine) {
         showToast("Foto guardada no celular. O peso é calculado quando a internet voltar.", "info");
@@ -341,7 +428,19 @@ export default function NaMao() {
       )}
 
       <h2 className="card-title" style={{ margin: "4px 0 8px" }}>2. Foto</h2>
-      <div style={{ position: "relative", borderRadius: 12, overflow: "hidden", background: "#000" }}>
+      <div
+        ref={viewRef}
+        style={{
+          position: "relative",
+          borderRadius: 12,
+          overflow: "hidden",
+          background: "#000",
+          // Um dedo ainda rola a página; dois dedos ficam com o zoom da câmera.
+          touchAction: "pan-y",
+          userSelect: "none",
+          WebkitUserSelect: "none",
+        }}
+      >
         <video
           ref={videoRef}
           playsInline
@@ -366,6 +465,22 @@ export default function NaMao() {
             pointerEvents: "none",
           }}
         />
+        <div
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            top: 8,
+            right: 8,
+            padding: "6px 12px",
+            borderRadius: 999,
+            background: "rgba(0,0,0,0.6)",
+            color: "#fff",
+            fontSize: "0.9rem",
+            fontWeight: 700,
+          }}
+        >
+          {zoom.level.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}×
+        </div>
         {tiltMsg && (
           <div
             aria-hidden="true"
@@ -395,7 +510,7 @@ export default function NaMao() {
           <button
             key={z}
             type="button"
-            aria-pressed={zoom.level === z}
+            aria-pressed={Math.abs(zoom.level - z) < 0.05}
             aria-label={`Zoom ${z} vezes`}
             onClick={() => void chooseZoom(z)}
             disabled={!cameraReady}
@@ -405,8 +520,8 @@ export default function NaMao() {
               borderRadius: "50%",
               border: "none",
               fontWeight: 700,
-              background: zoom.level === z ? "var(--primary)" : "var(--card)",
-              color: zoom.level === z ? "#fff" : "var(--text)",
+              background: Math.abs(zoom.level - z) < 0.05 ? "var(--primary)" : "var(--card)",
+              color: Math.abs(zoom.level - z) < 0.05 ? "#fff" : "var(--text)",
               boxShadow: "var(--shadow)",
             }}
           >
@@ -419,7 +534,7 @@ export default function NaMao() {
       </p>
       <p className="small muted" style={{ margin: "6px 0 0" }}>
         {cameraReady || cameraError
-          ? "Animal inteiro de lado, com os cascos aparecendo no chão. Celular na altura de sempre."
+          ? "Animal inteiro de lado, com os cascos aparecendo no chão. Para aproximar, use os botões ou abra dois dedos em cima da imagem."
           : "Abrindo a câmera…"}
       </p>
 
@@ -458,6 +573,19 @@ export default function NaMao() {
         <a href="#/ajustes">altura em que você o segura ({localSettings.phoneHeightCm} cm)</a>. Funciona melhor em
         pasto plano. Sem internet, a foto fica guardada e o peso sai depois.
       </p>
+
+      {lastShot && (
+        <figure className="card" style={{ marginTop: 12, marginBottom: 0 }}>
+          <img
+            src={lastShot}
+            alt="Última foto tirada"
+            style={{ width: "100%", display: "block", borderRadius: 8 }}
+          />
+          <figcaption className="small muted" style={{ marginTop: 6 }}>
+            Última foto. Confira se o animal saiu inteiro, de lado e com os cascos aparecendo. Se não, tire de novo.
+          </figcaption>
+        </figure>
+      )}
 
       <section className="card" style={{ marginTop: 12 }} aria-labelledby="nm-result">
         <h2 id="nm-result" className="card-title" style={{ margin: 0 }}>3. Resultados na mão</h2>
