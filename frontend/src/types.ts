@@ -118,6 +118,8 @@ export interface Photo {
 export interface Weighing {
   id: string;
   animal_id: string;
+  /** Brinco do animal (vem junto da pesagem). */
+  ear_tag?: string | null;
   capture_point_id: string | null;
   weight_kg: number;
   weighed_at: string;

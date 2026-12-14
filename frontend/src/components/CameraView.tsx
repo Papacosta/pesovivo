@@ -47,7 +47,11 @@ interface CameraViewProps {
   onRemovePhoto: (id: string) => void;
   /** Mostra o botão de foto "do jeito do pasto" (coleta com balança). */
   pastureShots?: boolean;
+  /** Fotos por toque no botão principal (rajada; as tremidas são descartadas). */
+  burst?: number;
 }
+
+const BURST_INTERVAL_MS = 250;
 
 export default function CameraView({
   minPhotos,
@@ -56,6 +60,7 @@ export default function CameraView({
   onCapture,
   onRemovePhoto,
   pastureShots = false,
+  burst = 1,
 }: CameraViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +140,33 @@ export default function CameraView({
 
   const cleanupRef = useRef<(() => void)[]>([]);
 
+  // iPhone: a permissão de movimento só pode ser pedida num toque da pessoa.
+  // Em vez de um botão a mais, pede no primeiro toque em qualquer lugar da
+  // tela (por exemplo, ao tocar no campo do brinco). Depois de concedida, o
+  // iPhone não pergunta de novo.
+  useEffect(() => {
+    const needsGesture =
+      typeof (window as unknown as { DeviceOrientationEvent?: { requestPermission?: unknown } })
+        .DeviceOrientationEvent?.requestPermission === "function";
+    if (!needsGesture) return;
+    const onFirstTouch = () => {
+      document.removeEventListener("click", onFirstTouch, true);
+      document.removeEventListener("touchend", onFirstTouch, true);
+      if (getOrientation().available) return;
+      void requestOrientationPermission().then((granted) => {
+        if (!granted) return;
+        startOrientation();
+        setSensorsOn(true);
+      });
+    };
+    document.addEventListener("click", onFirstTouch, true);
+    document.addEventListener("touchend", onFirstTouch, true);
+    return () => {
+      document.removeEventListener("click", onFirstTouch, true);
+      document.removeEventListener("touchend", onFirstTouch, true);
+    };
+  }, []);
+
   // Dois dedos em cima da câmera NÃO podem aumentar o app inteiro (a pessoa
   // perde a tela de vista). Aqui a foto precisa ser em 1×, porque o modelo
   // compara o tamanho do animal na imagem com a distância medida no ponto de
@@ -173,9 +205,12 @@ export default function CameraView({
   const canCapture = ready && (pointPhotos.length < maxPhotos) && (!tiltBlocked || override);
   const [pastureHint, setPastureHint] = useState<string | null>(null);
 
-  const handleCapture = useCallback(async (handheld = false) => {
+  const [burstHint, setBurstHint] = useState<string | null>(null);
+
+  /** Tira uma foto e devolve pronta (sem entregar ainda). */
+  const shoot = useCallback(async (handheld: boolean): Promise<CapturedShot | null> => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video) return null;
     const frame: CapturedFrame = await captureFrame(video);
     const snapshot = await collectSensorSnapshot({ withGeolocation: false });
     if (handheld) {
@@ -203,10 +238,11 @@ export default function CameraView({
         source: "image_fallback",
       };
     }
-    setLastQuality(quality);
     setLastSnapshot(snapshot);
-    setOverride(false);
-    onCapture({
+    // Libera a imagem da memória já (celular simples).
+    frame.canvas.width = 0;
+    frame.canvas.height = 0;
+    return {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       blob: frame.blob,
       width: frame.width,
@@ -215,8 +251,51 @@ export default function CameraView({
       quality,
       previewUrl: URL.createObjectURL(frame.blob),
       handheld,
-    });
-  }, [onCapture]);
+    };
+  }, []);
+
+  const handleCapture = useCallback(async (handheld = false) => {
+    const shot = await shoot(handheld);
+    if (!shot) return;
+    setLastQuality(shot.quality);
+    setOverride(false);
+    onCapture(shot);
+  }, [onCapture, shoot]);
+
+  /** Botão principal: rajada de fotos do ponto; descarta as tremidas. */
+  const [shooting, setShooting] = useState(false);
+  async function handlePointCapture() {
+    const n = Math.max(1, Math.min(burst, maxPhotos - pointPhotos.length));
+    if (n === 1) {
+      await handleCapture(false);
+      return;
+    }
+    setShooting(true);
+    setBurstHint(null);
+    try {
+      const shots: CapturedShot[] = [];
+      for (let i = 0; i < n; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, BURST_INTERVAL_MS));
+        const shot = await shoot(false);
+        if (shot) shots.push(shot);
+      }
+      const sharp = shots.filter((s) => !s.quality.isBlurry);
+      // Se todas saíram tremidas, guarda assim mesmo (o servidor também avisa)
+      // para não travar a coleta; senão, só as nítidas.
+      const keep = sharp.length > 0 ? sharp : shots;
+      shots.filter((s) => !keep.includes(s)).forEach((s) => URL.revokeObjectURL(s.previewUrl));
+      if (sharp.length === 0 && shots.length > 0) {
+        setBurstHint("As fotos saíram tremidas. Se der, segure firme e toque de novo.");
+      } else if (sharp.length < shots.length) {
+        setBurstHint(`${shots.length - sharp.length} foto(s) tremida(s) descartada(s).`);
+      }
+      keep.forEach((s) => onCapture(s));
+      if (keep.length) setLastQuality(keep[keep.length - 1].quality);
+      setOverride(false);
+    } finally {
+      setShooting(false);
+    }
+  }
 
   async function handlePastureCapture() {
     setPastureHint(null);
@@ -346,12 +425,21 @@ export default function CameraView({
       <button
         type="button"
         className="btn btn-primary btn-block btn-lg"
-        onClick={() => void handleCapture()}
-        disabled={!canCapture}
+        onClick={() => void handlePointCapture()}
+        disabled={!canCapture || shooting}
         aria-describedby="captura-motivo"
       >
-        📷 Tirar foto ({pointPhotos.length} de {maxPhotos})
+        {shooting
+          ? "Fotografando… fique parado"
+          : burst > 1 && maxPhotos - pointPhotos.length > 1
+            ? `📷 Tirar ${Math.min(burst, maxPhotos - pointPhotos.length)} fotos (${pointPhotos.length} de ${maxPhotos})`
+            : `📷 Tirar foto (${pointPhotos.length} de ${maxPhotos})`}
       </button>
+      {burstHint && (
+        <p className="small" role="status" style={{ margin: "6px 0 0", color: "var(--warning)" }}>
+          {burstHint}
+        </p>
+      )}
       <p id="captura-motivo" className="small" style={{ margin: "6px 0 0", color: blockReason ? "var(--warning)" : "var(--text-muted)" }}>
         {blockReason ?? "Pronto para fotografar."}
       </p>

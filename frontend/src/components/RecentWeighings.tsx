@@ -20,7 +20,7 @@ export default function RecentWeighings({ animals }: { animals: Animal[] }) {
 
   if (!items || items.length === 0) return null;
 
-  const tagOf = (w: Weighing) => animals.find((a) => a.id === w.animal_id)?.ear_tag;
+  const tagOf = (w: Weighing) => w.ear_tag ?? animals.find((a) => a.id === w.animal_id)?.ear_tag;
 
   async function remove(w: Weighing) {
     const tag = tagOf(w);

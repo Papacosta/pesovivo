@@ -5,7 +5,7 @@ import uuid
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import settings
@@ -26,7 +26,7 @@ def list_weighings(
 ):
     stmt = (
         select(Weighing)
-        .options(selectinload(Weighing.photos))
+        .options(selectinload(Weighing.photos), selectinload(Weighing.animal))
         .order_by(Weighing.weighed_at.desc())
         .limit(limit)
     )
@@ -43,14 +43,13 @@ def create_weighing(payload: WeighingIn, db: Session = Depends(get_db)):
         if existing:
             return existing
 
-    if not db.get(Animal, payload.animal_id):
-        raise HTTPException(status_code=404, detail="Animal não encontrado. Cadastre-o antes.")
     if payload.capture_point_id and not db.get(CapturePoint, payload.capture_point_id):
         raise HTTPException(status_code=404, detail="Ponto de captura não encontrado.")
+    animal = _find_or_create_animal(db, payload)
 
     weighing = Weighing(
         id=payload.id or str(uuid.uuid4()),
-        animal_id=payload.animal_id,
+        animal_id=animal.id,
         capture_point_id=payload.capture_point_id,
         weight_kg=payload.weight_kg,
         weighed_at=ensure_utc(payload.weighed_at),
@@ -64,6 +63,28 @@ def create_weighing(payload: WeighingIn, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(weighing)
     return weighing
+
+
+def _find_or_create_animal(db: Session, payload: WeighingIn) -> Animal:
+    """Animal da pesagem: pelo id, ou pelo brinco (cadastra se for novo)."""
+    if payload.animal_id:
+        animal = db.get(Animal, payload.animal_id)
+        if not animal:
+            raise HTTPException(status_code=404, detail="Animal não encontrado. Cadastre-o antes.")
+        return animal
+    tag = (payload.ear_tag or "").strip()
+    animal = db.scalar(select(Animal).where(func.lower(Animal.ear_tag) == tag.lower()))
+    if animal:
+        return animal
+    animal = Animal(
+        id=str(uuid.uuid4()),
+        ear_tag=tag,
+        category=payload.category or None,
+        created_at=utcnow(),
+    )
+    db.add(animal)
+    db.flush()
+    return animal
 
 
 @router.get("/{weighing_id}", response_model=WeighingOut)

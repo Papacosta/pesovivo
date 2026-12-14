@@ -98,6 +98,11 @@ class Weighing(Base):
         back_populates="weighing", cascade="all, delete-orphan"
     )
 
+    @property
+    def ear_tag(self) -> Optional[str]:
+        """Brinco do animal (para listar coletas sem buscar o cadastro)."""
+        return self.animal.ear_tag if self.animal else None
+
 
 class Photo(Base):
     """Foto de uma sessão de pesagem, com metadados e sensores (JSONB)."""

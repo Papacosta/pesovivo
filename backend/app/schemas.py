@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Categorias sugeridas. A API aceita qualquer string para não travar o campo.
 CATEGORIES = ["bezerro", "novilha", "vaca", "boi"]
@@ -43,9 +43,8 @@ class AnimalOut(AnimalIn):
     created_at: datetime
 
 
-class WeighingIn(BaseModel):
+class WeighingBase(BaseModel):
     id: Optional[str] = Field(default=None, max_length=36)
-    animal_id: str
     capture_point_id: Optional[str] = None
     weight_kg: float = Field(gt=0, le=2000)
     weighed_at: Optional[datetime] = None
@@ -53,6 +52,25 @@ class WeighingIn(BaseModel):
     time_of_day: Optional[str] = Field(default=None, max_length=20)
     fasting: Optional[bool] = None
     notes: Optional[str] = None
+
+
+class WeighingIn(WeighingBase):
+    """Pesagem nova: pelo id do animal OU só pelo brinco.
+
+    Com o brinco, o servidor acha o animal; se não existir, cadastra na hora
+    (a pessoa não precisa passar pela tela Animais antes de coletar).
+    """
+
+    animal_id: Optional[str] = None
+    ear_tag: Optional[str] = Field(default=None, max_length=60)
+    # Só usada quando o brinco é novo (cadastro automático).
+    category: Optional[str] = Field(default=None, max_length=30)
+
+    @model_validator(mode="after")
+    def _animal_or_tag(self) -> "WeighingIn":
+        if not self.animal_id and not (self.ear_tag or "").strip():
+            raise ValueError("Informe o brinco do animal.")
+        return self
 
 
 class PhotoOut(BaseModel):
@@ -71,9 +89,11 @@ class PhotoOut(BaseModel):
     created_at: datetime
 
 
-class WeighingOut(WeighingIn):
+class WeighingOut(WeighingBase):
     model_config = ConfigDict(from_attributes=True)
     id: str
+    animal_id: str
+    ear_tag: Optional[str] = None
     created_at: datetime
     photos: List[PhotoOut] = []
 
