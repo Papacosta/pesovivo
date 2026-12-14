@@ -206,7 +206,7 @@ normalização de sensores ausentes, qualidade de imagem e o pipeline do estimad
 2. **Cadastre o animal**: brinco/ID, raça, sexo, categoria, idade e escore (opcional).
 3. **Nova coleta**: selecione ponto + animal, digite o **peso real da balança**, condições
    (luz, horário, jejum) e siga para a câmera.
-4. **Capture de 3 a 5 fotos** com o checklist e o nível de inclinação. Abaixo de 3 fotos a
+4. **Capture de 3 a 5 fotos** com o nível de inclinação (lembrete do protocolo acima do botão). Abaixo de 3 fotos a
    sessão não é salva. Acima da tolerância de inclinação o disparo é bloqueado (com opção
    consciente de emergência).
 5. **Salvar sessão** → vai para a fila local (IndexedDB) e sincroniza automaticamente.
@@ -342,7 +342,7 @@ pesovivo/
 └── frontend/
     └── src/
         ├── sensors/           # orientação, câmera, GPS, luz, profundidade
-        ├── components/        # CameraView, overlay, nível, checklist, gráficos
+        ├── components/        # CameraView, overlay, nível, gráficos
         ├── pages/             # Home, NovaColeta, Painel, Animais, Pontos, Modelo, Ajustes
         └── lib/queue.ts       # fila IndexedDB + sincronização
 ```

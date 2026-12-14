@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import TiltIndicator from "./TiltIndicator";
-import Checklist, { DEFAULT_CHECKLIST } from "./Checklist";
 import SensorChips from "./SensorChips";
 import {
   startCamera,
@@ -67,7 +66,6 @@ export default function CameraView({
   const [pitch, setPitch] = useState<number | null>(null);
   const [roll, setRoll] = useState<number | null>(null);
   const [cameraInfo, setCameraInfo] = useState<ReturnType<typeof getCamera> | null>(null);
-  const [checked, setChecked] = useState<boolean[]>(() => DEFAULT_CHECKLIST.map(() => false));
   const [lastQuality, setLastQuality] = useState<QuickQuality | null>(null);
   const [depth, setDepth] = useState<{ supported: boolean; reason: string }>({ supported: false, reason: "" });
   const [override, setOverride] = useState(false);
@@ -169,11 +167,10 @@ export default function CameraView({
   }, []);
 
   // foto capturada
-  const allChecked = checked.every(Boolean);
   const tiltBlocked = tilt !== null && tilt > maxTilt;
   const pointPhotos = photos.filter((p) => !p.handheld);
   const pasturePhotos = photos.filter((p) => p.handheld);
-  const canCapture = ready && allChecked && (pointPhotos.length < maxPhotos) && (!tiltBlocked || override);
+  const canCapture = ready && (pointPhotos.length < maxPhotos) && (!tiltBlocked || override);
   const [pastureHint, setPastureHint] = useState<string | null>(null);
 
   const handleCapture = useCallback(async (handheld = false) => {
@@ -243,11 +240,9 @@ export default function CameraView({
     ? "Aguarde a câmera abrir."
     : pointPhotos.length >= maxPhotos
       ? `Limite de ${maxPhotos} fotos atingido. Remova uma para tirar outra.`
-      : !allChecked
-        ? `Marque os ${checked.filter((c) => !c).length} item(ns) que faltam no checklist.`
-        : tiltBlocked && !override
-          ? `Celular inclinado (${tilt?.toFixed(1)}°, limite ${maxTilt}°). Endireite o tripé.`
-          : null;
+      : tiltBlocked && !override
+        ? `Celular inclinado (${tilt?.toFixed(1)}°, limite ${maxTilt}°). Endireite o tripé.`
+        : null;
 
   return (
     <div>
@@ -335,17 +330,11 @@ export default function CameraView({
         </button>
       )}
 
-      <Checklist
-        checked={checked}
-        onChange={(i, value) => {
-          setChecked((prev) => {
-            const next = [...prev];
-            next[i] = value;
-            return next;
-          });
-        }}
-        onCheckAll={() => setChecked(DEFAULT_CHECKLIST.map(() => true))}
-      />
+      {/* Lembrete sem caixinhas: o app confere sozinho tremido, animal cortado
+          e animal não encontrado (avisos em "Últimas coletas"). */}
+      <p className="small" style={{ margin: "0 0 8px" }}>
+        <strong>Antes de fotografar:</strong> animal parado, de lado, inteiro, em terreno plano e sem ninguém na frente.
+      </p>
 
       {lastQuality && (
         <div className={`alert ${lastQuality.warning ? "alert-warn" : ""}`} role="status">
