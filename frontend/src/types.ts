@@ -28,7 +28,13 @@ export interface OrientationReading {
   beta: number | null;
   gamma: number | null;
   absolute: boolean | null;
+  /** Desnível no tripé: 0 = lente reta e horizonte reto. */
   tilt_deg: number | null;
+  /** Lente abaixo do horizonte (+) ou acima (−), em graus. */
+  pitch_deg?: number | null;
+  /** Horizonte torto na imagem, em graus. */
+  roll_deg?: number | null;
+  screen_angle?: number;
 }
 
 export interface MotionReading {

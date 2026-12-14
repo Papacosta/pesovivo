@@ -125,6 +125,22 @@ def _roll_deg(beta_deg: float, gamma_deg: float, screen_angle: int) -> float:
     return math.degrees(math.atan2(up_of_right, max(up_of_down, 1e-9)))
 
 
+def camera_pitch_deg(beta_deg: float, gamma_deg: float) -> float:
+    """Quantos graus a lente aponta para baixo do horizonte (negativo = para cima)."""
+    up = _up_component((0.0, 0.0, -1.0), beta_deg, gamma_deg)
+    return math.degrees(math.asin(max(-1.0, min(1.0, -up))))
+
+
+def level_tilt_deg(beta_deg: float, gamma_deg: float, screen_angle: int = 0) -> float:
+    """Desnível do celular no tripé: 0 = lente apontando reto e horizonte reto.
+
+    Junta os dois erros (lente para cima/baixo e imagem torta) num só número.
+    """
+    pitch = camera_pitch_deg(beta_deg, gamma_deg)
+    roll = _roll_deg(beta_deg, gamma_deg, screen_angle)
+    return math.hypot(pitch, roll)
+
+
 def hoof_row(mask: np.ndarray) -> float:
     """Linha (pixel) onde os cascos tocam o chão: parte de baixo da silhueta.
 

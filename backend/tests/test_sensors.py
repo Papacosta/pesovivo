@@ -14,22 +14,38 @@ def test_payload_vazio_retorna_default():
     assert any("profundidade" in w.lower() for w in warnings)
 
 
-def test_inclinacao_calculada():
-    # alpha=0, beta=30, gamma=40 -> tilt = sqrt(30^2+40^2) = 50 graus
-    raw = {
-        "orientation": {"available": True, "alpha": 0, "beta": 30, "gamma": 40, "absolute": True}
-    }
-    payload, _ = normalize_sensor_payload(raw)
-    assert payload["orientation"]["tilt_deg"] == pytest.approx(50.0)
+def test_celular_em_pe_e_nivelado_nao_e_torto():
+    # Em pé no tripé (beta=90), lente reta: era ~90° na conta antiga.
+    raw = {"orientation": {"available": True, "alpha": 0, "beta": 90, "gamma": 0, "absolute": True}}
+    payload, warnings = normalize_sensor_payload(raw)
+    assert payload["orientation"]["tilt_deg"] == pytest.approx(0.0, abs=0.01)
+    assert payload["orientation"]["pitch_deg"] == pytest.approx(0.0, abs=0.01)
+    assert not any("inclinado" in w.lower() for w in warnings)
 
 
-def test_aviso_inclinacao_excessiva():
-    # Tilt 10 graus > default 5 graus
-    raw = {
-        "orientation": {"available": True, "beta": 8, "gamma": 6, "alpha": 0, "absolute": True}
-    }
-    _, warnings = normalize_sensor_payload(raw)
+def test_lente_para_baixo_conta_como_desnivel():
+    # beta=80: lente 10° abaixo do horizonte.
+    raw = {"orientation": {"available": True, "beta": 80, "gamma": 0}}
+    payload, warnings = normalize_sensor_payload(raw)
+    assert payload["orientation"]["pitch_deg"] == pytest.approx(10.0, abs=0.01)
+    assert payload["orientation"]["tilt_deg"] == pytest.approx(10.0, abs=0.01)
     assert any("inclinado" in w.lower() for w in warnings)
+
+
+def test_imagem_torta_conta_como_desnivel():
+    # Em pé, girado 8° em volta da lente (horizonte torto). Pela convenção
+    # W3C esse giro aparece como beta = 90 - 8 e gamma = -90.
+    raw = {"orientation": {"available": True, "beta": 82, "gamma": -90}}
+    payload, warnings = normalize_sensor_payload(raw)
+    assert payload["orientation"]["tilt_deg"] == pytest.approx(8.0, abs=0.5)
+    assert any("inclinado" in w.lower() for w in warnings)
+
+
+def test_celular_deitado_de_lado_usa_angulo_da_tela():
+    # Paisagem (tela girada 90°): beta=0, gamma=-90 é o celular em pé de lado.
+    raw = {"orientation": {"available": True, "beta": 0, "gamma": -90, "screen_angle": 90}}
+    payload, _ = normalize_sensor_payload(raw)
+    assert payload["orientation"]["tilt_deg"] == pytest.approx(0.0, abs=0.5)
 
 
 def test_fallback_luz_por_imagem():

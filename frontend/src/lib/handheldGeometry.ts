@@ -35,6 +35,14 @@ export function cameraPitchDeg(beta: number, gamma: number): number {
   return deg(Math.asin(Math.max(-1, Math.min(1, -up([0, 0, -1], beta, gamma)))));
 }
 
+/**
+ * Desnível do celular no tripé: 0 = lente apontando reto e horizonte reto.
+ * Mesma conta do servidor (geometry.level_tilt_deg).
+ */
+export function levelTiltDeg(beta: number, gamma: number, angle: number): number {
+  return Math.hypot(cameraPitchDeg(beta, gamma), cameraRollDeg(beta, gamma, angle));
+}
+
 /** Giro da imagem em torno da lente (0 = horizonte reto). */
 export function cameraRollDeg(beta: number, gamma: number, angle: number): number {
   const { right, down } = imageAxes(angle);

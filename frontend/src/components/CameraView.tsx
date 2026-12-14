@@ -64,8 +64,8 @@ export default function CameraView({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tilt, setTilt] = useState<number | null>(null);
-  const [beta, setBeta] = useState<number | null>(null);
-  const [gamma, setGamma] = useState<number | null>(null);
+  const [pitch, setPitch] = useState<number | null>(null);
+  const [roll, setRoll] = useState<number | null>(null);
   const [cameraInfo, setCameraInfo] = useState<ReturnType<typeof getCamera> | null>(null);
   const [checked, setChecked] = useState<boolean[]>(() => DEFAULT_CHECKLIST.map(() => false));
   const [lastQuality, setLastQuality] = useState<QuickQuality | null>(null);
@@ -99,8 +99,8 @@ export default function CameraView({
         const off = onOrientationChange(() => {
           const o = getOrientation();
           setTilt(o.tilt_deg);
-          setBeta(o.beta);
-          setGamma(o.gamma);
+          setPitch(o.pitch_deg ?? null);
+          setRoll(o.roll_deg ?? null);
         });
         cleanupRef.current.push(off);
       }
@@ -328,7 +328,7 @@ export default function CameraView({
         afaste-se; se estiver pequeno, chegue mais perto.
       </p>
 
-      <TiltIndicator tiltDeg={tilt} beta={beta} gamma={gamma} maxTilt={maxTilt} />
+      <TiltIndicator tiltDeg={tilt} pitch={pitch} roll={roll} maxTilt={maxTilt} />
       {tilt === null && !sensorsOn && (
         <button type="button" className="btn btn-secondary btn-block" style={{ marginBottom: 8 }} onClick={enableSensors}>
           Ativar o nível do celular
