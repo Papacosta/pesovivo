@@ -5,6 +5,7 @@
   (mediana dos quadros). Idempotente pelo `passage_id` gerado no cliente.
 - `mode=handheld`: celular na mão (sem ponto fixo); a faixa de erro é maior.
 - PUT /api/passages/{id}/feedback: resposta a "Saiu como esperado?".
+- DELETE /api/passages/{id}: apaga a pesagem e as fotos (teste ou engano).
 - Sem modelo ativo a passagem fica `pending_model` e pode ser reestimada
   depois com POST /api/passages/reestimate.
 """
@@ -32,7 +33,7 @@ from ..schemas import (
 )
 from ..services import image_quality as iq
 from ..services.passages import estimate_passage
-from ..services.storage import decode_image, photo_abs_path, save_photo
+from ..services.storage import decode_image, photo_abs_path, remove_photo_files, save_photo
 from ..utils import ensure_utc, utcnow
 
 router = APIRouter(prefix="/api/passages", tags=["passagens"])
@@ -237,6 +238,18 @@ def set_feedback(passage_id: str, payload: PassageFeedbackIn, db: Session = Depe
     db.commit()
     db.refresh(passage)
     return passage
+
+
+@router.delete("/{passage_id}", status_code=204)
+def delete_passage(passage_id: str, db: Session = Depends(get_db)):
+    """Apaga a pesagem sem balança (na mão ou corredor) e as fotos dela."""
+    passage = _load(db, passage_id)
+    if not passage:
+        raise HTTPException(status_code=404, detail="Pesagem não encontrada. Talvez já tenha sido apagada.")
+    files = [f.file_path for f in passage.frames]
+    db.delete(passage)
+    db.commit()
+    remove_photo_files(files)
 
 
 @router.get("/frames/{frame_id}/file")

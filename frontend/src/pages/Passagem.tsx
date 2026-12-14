@@ -608,6 +608,7 @@ export default function Passagem() {
           history={history}
           queued={queuedPassages}
           onChanged={(up) => setHistory((list) => list.map((p) => (p.id === up.id ? up : p)))}
+          onDeleted={(id) => setHistory((list) => list.filter((p) => p.id !== id))}
         />
       </section>
     </div>

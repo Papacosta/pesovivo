@@ -598,6 +598,7 @@ export default function NaMao() {
           history={history}
           queued={queued}
           onChanged={(up) => setHistory((list) => list.map((p) => (p.id === up.id ? up : p)))}
+          onDeleted={(id) => setHistory((list) => list.filter((p) => p.id !== id))}
           emptyText="Nenhum animal pesado na mão ainda."
         />
       </section>

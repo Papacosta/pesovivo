@@ -51,6 +51,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(detail, res.status);
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
@@ -78,6 +79,7 @@ export const api = {
   listWeighings: (limit = 200) => request<Weighing[]>(`/api/weighings?limit=${limit}`),
   createWeighing: (payload: Record<string, unknown>) =>
     request<Weighing>("/api/weighings", { method: "POST", body: JSON.stringify(payload) }),
+  deleteWeighing: (id: string) => request<void>(`/api/weighings/${id}`, { method: "DELETE" }),
   weighingStatus: (id: string) =>
     request<{ photos: number; complete: boolean; warnings: string[] }>(`/api/weighings/${id}/status`),
 
@@ -201,6 +203,7 @@ export const api = {
     if (params.lot) q.set("lot", params.lot);
     return request<Passage[]>(`/api/passages?${q.toString()}`);
   },
+  deletePassage: (id: string) => request<void>(`/api/passages/${id}`, { method: "DELETE" }),
   setPassageFeedback: (id: string, feedback: PassageFeedback | null) =>
     request<Passage>(`/api/passages/${id}/feedback`, { method: "PUT", body: JSON.stringify({ feedback }) }),
   reestimatePassages: () =>

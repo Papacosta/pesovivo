@@ -6,6 +6,7 @@ import { nowIso, uuid } from "../lib/format";
 import { showToast } from "../lib/toast";
 import { setUnsavedWork } from "../lib/navGuard";
 import PageHeader from "../components/PageHeader";
+import RecentWeighings from "../components/RecentWeighings";
 import type { Animal, CapturePoint } from "../types";
 
 const MIN_PHOTOS = 3;
@@ -289,6 +290,7 @@ export default function NovaColeta() {
             Continuar para as fotos →
           </button>
         </form>
+        <RecentWeighings animals={animals} />
       </div>
     );
   }

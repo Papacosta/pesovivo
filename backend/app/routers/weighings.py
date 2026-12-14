@@ -12,6 +12,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Animal, CapturePoint, Weighing
 from ..schemas import WeighingIn, WeighingOut
+from ..services.storage import remove_photo_files
 from ..utils import ensure_utc, utcnow
 
 router = APIRouter(prefix="/api/weighings", tags=["pesagens"])
@@ -104,3 +105,24 @@ def weighing_status(weighing_id: str, db: Session = Depends(get_db)):
         "complete": settings.min_photos_per_weighing <= n <= settings.max_photos_per_weighing,
         "warnings": warnings,
     }
+
+
+@router.delete("/{weighing_id}", status_code=204)
+def delete_weighing(weighing_id: str, db: Session = Depends(get_db)):
+    """Apaga a coleta (pesagem da balança) e as fotos dela, no banco e no disco.
+
+    Para coleta feita por engano ou de teste. O animal e o ponto de captura
+    continuam cadastrados.
+    """
+    weighing = db.scalar(
+        select(Weighing)
+        .options(selectinload(Weighing.photos))
+        .where(Weighing.id == weighing_id)
+    )
+    if not weighing:
+        raise HTTPException(status_code=404, detail="Coleta não encontrada. Talvez já tenha sido apagada.")
+    files = [p.file_path for p in weighing.photos]
+    db.delete(weighing)  # as fotos vão junto (cascade)
+    db.commit()
+    # Arquivos só depois do banco: se o banco falhar, nada some do disco.
+    remove_photo_files(files)

@@ -20,6 +20,8 @@ interface PassageResultsProps {
   history: Passage[];
   queued: QueuedPassageSummary[];
   onChanged: (updated: Passage) => void;
+  /** Chamado depois que a pessoa apaga uma pesagem (teste ou engano). */
+  onDeleted: (id: string) => void;
   emptyText?: string;
 }
 
@@ -37,7 +39,7 @@ const FEEDBACK_OPTIONS: { value: PassageFeedback; label: string }[] = [
 
 const subStyle: CSSProperties = { fontSize: "0.85rem", color: "var(--text-muted)" };
 
-export default function PassageResults({ history, queued, onChanged, emptyText }: PassageResultsProps) {
+export default function PassageResults({ history, queued, onChanged, onDeleted, emptyText }: PassageResultsProps) {
   const yieldPct = localSettings.carcassYield;
 
   return (
@@ -54,7 +56,7 @@ export default function PassageResults({ history, queued, onChanged, emptyText }
         </li>
       ))}
       {history.map((p) => (
-        <ResultItem key={p.id} passage={p} yieldPct={yieldPct} onChanged={onChanged} />
+        <ResultItem key={p.id} passage={p} yieldPct={yieldPct} onChanged={onChanged} onDeleted={onDeleted} />
       ))}
       {history.length === 0 && queued.length === 0 && (
         <li className="small muted">{emptyText ?? "Nenhum animal pesado ainda."}</li>
@@ -67,12 +69,32 @@ function ResultItem({
   passage: p,
   yieldPct,
   onChanged,
+  onDeleted,
 }: {
   passage: Passage;
   yieldPct: number;
   onChanged: (updated: Passage) => void;
+  onDeleted: (id: string) => void;
 }) {
   const [saving, setSaving] = useState(false);
+
+  async function remove() {
+    const what = [
+      p.ear_tag ? `do brinco ${p.ear_tag}` : "sem brinco",
+      formatDateTime(p.started_at),
+      `${p.n_frames} foto(s)`,
+    ].join(", ");
+    if (!window.confirm(`Apagar esta pesagem (${what})?\n\nAs fotos também serão apagadas. Não dá para desfazer.`)) return;
+    setSaving(true);
+    try {
+      await api.deletePassage(p.id);
+      onDeleted(p.id);
+      showToast("Pesagem apagada.", "success");
+    } catch (e) {
+      showToast(`Não foi possível apagar: ${apiError(e)}`, "error");
+      setSaving(false);
+    }
+  }
 
   async function answer(value: PassageFeedback) {
     const next = p.feedback === value ? null : value;
@@ -145,6 +167,15 @@ function ResultItem({
           </div>
         </div>
       )}
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        style={{ marginTop: 8, color: "var(--danger)" }}
+        disabled={saving}
+        onClick={() => void remove()}
+      >
+        Apagar
+      </button>
     </li>
   );
 }

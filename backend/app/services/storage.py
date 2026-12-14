@@ -49,3 +49,23 @@ def save_photo(raw: bytes, image: np.ndarray) -> tuple[str, str]:
 
 def photo_abs_path(relative: str) -> Path:
     return settings.photos_dir / relative
+
+
+def remove_photo_files(relatives: list[str]) -> int:
+    """Apaga do disco os arquivos de foto; devolve quantos foram apagados.
+
+    Só apaga dentro do diretório de fotos (protege contra caminho estranho
+    gravado no banco). Arquivo que já não existe é ignorado.
+    """
+    root = settings.photos_dir.resolve()
+    removed = 0
+    for relative in relatives:
+        path = (settings.photos_dir / relative).resolve()
+        if root not in path.parents:
+            continue
+        try:
+            path.unlink()
+            removed += 1
+        except FileNotFoundError:
+            pass
+    return removed
