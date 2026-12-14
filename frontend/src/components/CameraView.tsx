@@ -21,6 +21,7 @@ import {
 } from "../sensors";
 import { quickQuality, type QuickQuality } from "../lib/imageQuality";
 import { localSettings } from "../lib/queue";
+import { cameraRollDeg, screenAngle } from "../lib/handheldGeometry";
 import type { SensorSnapshot } from "../types";
 
 export interface CapturedShot {
@@ -31,7 +32,13 @@ export interface CapturedShot {
   sensors: SensorSnapshot;
   quality: QuickQuality;
   previewUrl: string;
+  /** Foto "do jeito do pasto": na mão, de onde a pessoa estiver. */
+  handheld?: boolean;
 }
+
+/** Fotos "do jeito do pasto" por coleta (extras, além das do ponto). */
+export const MAX_PASTURE_PHOTOS = 2;
+const MAX_ROLL_DEG = 15;
 
 interface CameraViewProps {
   minPhotos: number;
@@ -39,9 +46,18 @@ interface CameraViewProps {
   photos: CapturedShot[];
   onCapture: (shot: CapturedShot) => void;
   onRemovePhoto: (id: string) => void;
+  /** Mostra o botão de foto "do jeito do pasto" (coleta com balança). */
+  pastureShots?: boolean;
 }
 
-export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, onRemovePhoto }: CameraViewProps) {
+export default function CameraView({
+  minPhotos,
+  maxPhotos,
+  photos,
+  onCapture,
+  onRemovePhoto,
+  pastureShots = false,
+}: CameraViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
   const [pinchHint, setPinchHint] = useState(false);
@@ -155,13 +171,33 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
   // foto capturada
   const allChecked = checked.every(Boolean);
   const tiltBlocked = tilt !== null && tilt > maxTilt;
-  const canCapture = ready && allChecked && (photos.length < maxPhotos) && (!tiltBlocked || override);
+  const pointPhotos = photos.filter((p) => !p.handheld);
+  const pasturePhotos = photos.filter((p) => p.handheld);
+  const canCapture = ready && allChecked && (pointPhotos.length < maxPhotos) && (!tiltBlocked || override);
+  const [pastureHint, setPastureHint] = useState<string | null>(null);
 
-  const handleCapture = useCallback(async () => {
+  const handleCapture = useCallback(async (handheld = false) => {
     const video = videoRef.current;
     if (!video) return;
     const frame: CapturedFrame = await captureFrame(video);
     const snapshot = await collectSensorSnapshot({ withGeolocation: false });
+    if (handheld) {
+      // Mesmos dados que a pesagem na mão usa para calcular a distância.
+      const o = getOrientation();
+      snapshot.capture_style = "handheld";
+      snapshot.camera = {
+        ...snapshot.camera,
+        beta: o.beta,
+        gamma: o.gamma,
+        alpha: o.alpha,
+        screen_angle: screenAngle(),
+        zoom: 1,
+        hardware_zoom: 1,
+        crop_zoom: 1,
+        focal_eq_mm: localSettings.focalEqMm,
+        phone_height_cm: localSettings.phoneHeightCm,
+      } as typeof snapshot.camera;
+    }
     const quality = quickQuality(frame.canvas);
     if (snapshot.ambient_light.available === false) {
       snapshot.ambient_light = {
@@ -181,12 +217,31 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
       sensors: snapshot,
       quality,
       previewUrl: URL.createObjectURL(frame.blob),
+      handheld,
     });
   }, [onCapture]);
 
+  async function handlePastureCapture() {
+    setPastureHint(null);
+    let o = getOrientation();
+    if (o.beta === null || o.gamma === null) {
+      await enableSensors();
+      o = getOrientation();
+    }
+    if (o.beta === null || o.gamma === null) {
+      setPastureHint("Sem o ângulo do celular não dá para conferir a distância. Toque em “Ativar o nível do celular”.");
+      return;
+    }
+    if (Math.abs(cameraRollDeg(o.beta, o.gamma, screenAngle())) > MAX_ROLL_DEG) {
+      setPastureHint("Celular torto: deixe o horizonte reto e toque de novo.");
+      return;
+    }
+    await handleCapture(true);
+  }
+
   const blockReason = !ready
     ? "Aguarde a câmera abrir."
-    : photos.length >= maxPhotos
+    : pointPhotos.length >= maxPhotos
       ? `Limite de ${maxPhotos} fotos atingido. Remova uma para tirar outra.`
       : !allChecked
         ? `Marque os ${checked.filter((c) => !c).length} item(ns) que faltam no checklist.`
@@ -302,11 +357,11 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
       <button
         type="button"
         className="btn btn-primary btn-block btn-lg"
-        onClick={handleCapture}
+        onClick={() => void handleCapture()}
         disabled={!canCapture}
         aria-describedby="captura-motivo"
       >
-        📷 Tirar foto ({photos.length} de {maxPhotos})
+        📷 Tirar foto ({pointPhotos.length} de {maxPhotos})
       </button>
       <p id="captura-motivo" className="small" style={{ margin: "6px 0 0", color: blockReason ? "var(--warning)" : "var(--text-muted)" }}>
         {blockReason ?? "Pronto para fotografar."}
@@ -317,6 +372,33 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
         </button>
       )}
 
+      {pastureShots && (
+        <section className="card" style={{ marginTop: 12 }} aria-labelledby="foto-pasto">
+          <h3 id="foto-pasto" className="card-title" style={{ marginTop: 0 }}>
+            Do jeito do pasto (opcional)
+          </h3>
+          <p className="small" style={{ marginTop: 0 }}>
+            Depois das fotos do ponto, tire {MAX_PASTURE_PHOTOS === 2 ? "1 ou 2 fotos" : "fotos"} como vai fazer no pasto:
+            celular <strong>na mão</strong>, na altura de sempre (
+            <a href="#/ajustes">{localSettings.phoneHeightCm} cm</a>), de onde você estiver, com o animal inteiro de lado e
+            os cascos aparecendo. O app compara com as fotos do ponto para descobrir quanto a conta do pasto erra.
+          </p>
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            disabled={!ready || pasturePhotos.length >= MAX_PASTURE_PHOTOS}
+            onClick={() => void handlePastureCapture()}
+          >
+            📷 Foto do jeito do pasto ({pasturePhotos.length} de {MAX_PASTURE_PHOTOS})
+          </button>
+          {pastureHint && (
+            <p className="small" role="status" style={{ color: "var(--warning)", margin: "6px 0 0" }}>
+              {pastureHint}
+            </p>
+          )}
+        </section>
+      )}
+
       {photos.length > 0 && (
         <section className="card" style={{ marginTop: 12 }} aria-label="Fotos tiradas">
           <ul style={{ display: "flex", gap: 12, overflowX: "auto", padding: "8px 4px", margin: 0, listStyle: "none" }}>
@@ -324,9 +406,27 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
               <li key={p.id} style={{ position: "relative", flexShrink: 0 }}>
                 <img
                   src={p.previewUrl}
-                  alt={`Foto ${i + 1}`}
+                  alt={`Foto ${i + 1}${p.handheld ? " (do jeito do pasto)" : ""}`}
                   style={{ width: 88, height: 88, objectFit: "cover", borderRadius: 8, display: "block" }}
                 />
+                {p.handheld && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      left: 4,
+                      bottom: 4,
+                      padding: "1px 6px",
+                      borderRadius: 6,
+                      background: "rgba(0,0,0,0.7)",
+                      color: "#fff",
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                    }}
+                  >
+                    pasto
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -353,9 +453,9 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
               </li>
             ))}
           </ul>
-          {photos.length < minPhotos && (
+          {pointPhotos.length < minPhotos && (
             <p className="small" style={{ color: "var(--warning)", margin: "4px 0 0" }}>
-              Tire de {minPhotos} a {maxPhotos} fotos. Faltam {minPhotos - photos.length}.
+              Tire de {minPhotos} a {maxPhotos} fotos do ponto. Faltam {minPhotos - pointPhotos.length}.
             </p>
           )}
         </section>

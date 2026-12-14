@@ -75,6 +75,8 @@ export interface SensorSnapshot {
   depth: DepthReading;
   device: { user_agent: string | null; platform: string | null };
   quality?: { warnings: string[]; sensor_score: number };
+  /** "handheld" = foto "do jeito do pasto" (na mão, de onde a pessoa estiver). */
+  capture_style?: "handheld";
 }
 
 export interface PhotoQuality {
@@ -169,6 +171,17 @@ export interface DashboardStats {
   by_sex: Record<string, number>;
   warnings: string[];
   model_status: ModelStatus;
+  pasture_check?: PastureCheck | null;
+}
+
+/** Fotos "do jeito do pasto" comparadas com as do ponto de captura. */
+export interface PastureCheck {
+  n_animals: number;
+  n_handheld_photos?: number;
+  ratio_median: number | null;
+  error_pct_median: number | null;
+  correction: number | null;
+  min_animals_for_correction?: number;
 }
 
 export interface Estimate {

@@ -11,6 +11,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Animal, CapturePoint, Photo, Weighing
 from ..schemas import DashboardOut, WeightBucket
+from ..services.pasture_check import is_handheld, scale_check
 from ..services.training import model_status
 
 router = APIRouter(prefix="/api/dashboard", tags=["painel"])
@@ -111,6 +112,15 @@ def dashboard_stats(db: Session = Depends(get_db)):
 
     status = model_status(db)
 
+    # Conferência das fotos do jeito do pasto (comprimento medido na hora do envio).
+    measured = db.execute(select(Photo.weighing_id, Photo.sensors, Photo.quality)).all()
+    pasture = None
+    if any(is_handheld(s) for _, s, _ in measured):
+        pasture = scale_check(
+            (wid, is_handheld(s), (q or {}).get("length_cm")) for wid, s, q in measured
+        )
+        pasture["n_handheld_photos"] = sum(1 for _, s, _ in measured if is_handheld(s))
+
     return DashboardOut(
         total_animals=total_animals,
         total_photos=total_photos,
@@ -122,4 +132,5 @@ def dashboard_stats(db: Session = Depends(get_db)):
         by_sex=by_sex,
         warnings=warnings,
         model_status=status,
+        pasture_check=pasture,
     )

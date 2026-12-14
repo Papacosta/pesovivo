@@ -67,8 +67,13 @@ export default function RecentWeighings({ animals }: { animals: Animal[] }) {
                   {tag ? `Brinco ${tag}` : "Animal"} · {w.weight_kg} kg
                 </div>
                 <div className="small muted">
-                  {formatDateTime(w.weighed_at)} · {w.photos.length} foto(s)
+                  {formatDateTime(w.weighed_at)} · {summary(w)}
                 </div>
+                {warningsOf(w).map((msg) => (
+                  <div key={msg} className="small" style={{ color: "var(--warning)" }}>
+                    {msg}
+                  </div>
+                ))}
               </div>
               <button
                 type="button"
@@ -85,4 +90,24 @@ export default function RecentWeighings({ animals }: { animals: Animal[] }) {
       </ul>
     </section>
   );
+}
+
+const isPasture = (p: Weighing["photos"][number]) => p.sensors?.capture_style === "handheld";
+
+function summary(w: Weighing): string {
+  const pasture = w.photos.filter(isPasture).length;
+  const point = w.photos.length - pasture;
+  return `${point} foto(s)${pasture ? ` + ${pasture} do pasto` : ""}`;
+}
+
+/** Avisos de enquadramento que o servidor achou (só com a segmentação ligada). */
+function warningsOf(w: Weighing): string[] {
+  const cut = w.photos.filter((p) => p.quality?.mask_touches_border).length;
+  const none = w.photos.filter((p) => p.quality?.warnings?.some((m) => m.startsWith("Nenhum animal"))).length;
+  const pastureFail = w.photos.filter((p) => p.quality?.warnings?.some((m) => m.startsWith("Foto do jeito do pasto"))).length;
+  const out: string[] = [];
+  if (cut) out.push(`⚠ ${cut} foto(s) com o animal cortado na borda`);
+  if (none) out.push(`⚠ ${none} foto(s) sem animal encontrado`);
+  if (pastureFail) out.push(`⚠ ${pastureFail} foto(s) do pasto sem distância calculada`);
+  return out;
 }

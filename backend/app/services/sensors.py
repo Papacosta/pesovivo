@@ -112,10 +112,13 @@ def _sensor_score(payload: Dict[str, Any]) -> int:
 def _generate_warnings(payload: Dict[str, Any], image_brightness: float | None) -> List[str]:
     """Avisos baseados nos sensores e na imagem."""
     warnings: List[str] = []
+    # Foto "do jeito do pasto": na mão, apontada para o chão. Os avisos de
+    # tripé (inclinação e zoom) não valem para ela.
+    handheld = payload.get("capture_style") == "handheld"
 
     # Inclinação
     tilt = payload.get("orientation", {}).get("tilt_deg")
-    if tilt is not None and tilt > settings.max_tilt_deg:
+    if not handheld and tilt is not None and tilt > settings.max_tilt_deg:
         warnings.append(
             f"Celular inclinado {tilt:.1f}° (máx. {settings.max_tilt_deg}°). "
             "Endireite o tripé antes de fotografar."
@@ -136,7 +139,7 @@ def _generate_warnings(payload: Dict[str, Any], image_brightness: float | None) 
 
     # Zoom
     zoom = payload.get("camera", {}).get("zoom")
-    if zoom is not None and zoom != 1.0:
+    if not handheld and zoom is not None and zoom != 1.0:
         warnings.append(f"Zoom detectado ({zoom:.2f}x). Use zoom 1x (sem zoom digital/óptico).")
 
     return warnings

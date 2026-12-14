@@ -96,6 +96,8 @@ class DashboardOut(BaseModel):
     by_sex: Dict[str, int]
     warnings: List[str]
     model_status: "ModelStatusOut"
+    # Fotos "do jeito do pasto" x ponto de captura (services/pasture_check.py).
+    pasture_check: Optional[Dict[str, Any]] = None
 
 
 class ModelMetrics(BaseModel):

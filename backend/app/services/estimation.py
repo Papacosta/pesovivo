@@ -59,6 +59,7 @@ class EstimationContext:
 
     def __init__(self, db, capture_point_id: Optional[str], mode: str = "fixed"):
         self.mode = mode
+        self.scale_correction = 1.0
         self.model = get_active_model(db)
         self.segmenter = get_segmenter()
         if self.segmenter.name == "none":
@@ -89,6 +90,8 @@ class EstimationContext:
                 )
             self.estimator = load_estimator(portable["artifact_path"])
             self.half_width = float(portable.get("interval_half_width_kg") or 25.0)
+            # Quanto a conta do pasto erra (medido nas coletas com balança).
+            self.scale_correction = float(portable.get("scale_correction") or 1.0)
         else:
             self.estimator = load_estimator(self.model.artifact_path)
             self.half_width = float(self.model.metrics.get("interval_half_width_kg", 15.0))
@@ -122,7 +125,7 @@ class EstimationContext:
                 geo = geometry_from_mask(mask, camera or {})
             except GeometryError as exc:
                 raise EstimationUnavailableError(str(exc), 422) from exc
-            cm_per_px = geo.cm_per_px
+            cm_per_px = geo.cm_per_px / self.scale_correction
             geometry = geo.as_dict()
             capture_point = {"distance_cm": geo.ground_distance_cm, "camera_height_cm": geo.phone_height_cm}
             length_cm = mask_feats["length_px"] * cm_per_px

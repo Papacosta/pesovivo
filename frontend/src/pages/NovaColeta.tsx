@@ -49,6 +49,8 @@ export default function NovaColeta() {
     weightError && "peso válido",
   ].filter(Boolean) as string[];
   const step1Valid = missing.length === 0;
+  const pointCount = photos.filter((p) => !p.handheld).length;
+  const pastureCount = photos.length - pointCount;
 
   // Fotos tiradas e ainda não salvas: avisa antes de sair da tela.
   useEffect(() => {
@@ -57,7 +59,7 @@ export default function NovaColeta() {
   }, [photos.length]);
 
   async function handleSave() {
-    if (!selectedPoint || !selectedAnimal || photos.length < MIN_PHOTOS) return;
+    if (!selectedPoint || !selectedAnimal || pointCount < MIN_PHOTOS) return;
     setSaving(true);
     try {
       const weighingId = uuid();
@@ -322,21 +324,24 @@ export default function NovaColeta() {
         photos={photos}
         onCapture={(shot) => setPhotos((prev) => [...prev, shot])}
         onRemovePhoto={(id) => setPhotos((prev) => prev.filter((p) => p.id !== id))}
+        pastureShots
       />
 
       <button
         type="button"
         className="btn btn-primary btn-block btn-lg"
         style={{ marginTop: 12 }}
-        disabled={photos.length < MIN_PHOTOS || saving}
+        disabled={pointCount < MIN_PHOTOS || saving}
         onClick={handleSave}
         aria-describedby="salvar-ajuda"
       >
-        {saving ? "Salvando…" : `Salvar coleta (${photos.length} de ${MIN_PHOTOS}–${MAX_PHOTOS} fotos)`}
+        {saving
+          ? "Salvando…"
+          : `Salvar coleta (${pointCount} de ${MIN_PHOTOS}–${MAX_PHOTOS} fotos${pastureCount ? ` + ${pastureCount} do pasto` : ""})`}
       </button>
       <p id="salvar-ajuda" className="small muted" style={{ textAlign: "center" }}>
-        {photos.length < MIN_PHOTOS
-          ? `Tire mais ${MIN_PHOTOS - photos.length} foto(s) para poder salvar.`
+        {pointCount < MIN_PHOTOS
+          ? `Tire mais ${MIN_PHOTOS - pointCount} foto(s) do ponto para poder salvar.`
           : "A coleta fica salva no celular e é enviada quando houver internet."}
       </p>
     </div>

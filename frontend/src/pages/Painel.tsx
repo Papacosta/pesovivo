@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from "recharts";
 import { api, apiError } from "../api";
 import { showToast } from "../lib/toast";
 import { cacheGet } from "../lib/queue";
-import type { CapturePoint, DashboardStats } from "../types";
+import type { CapturePoint, DashboardStats, PastureCheck } from "../types";
+import { formatNumber } from "../lib/format";
 import PageHeader from "../components/PageHeader";
 
 const COLORS = ["#2e7d32", "#43a047", "#66bb6a", "#9ccc65", "#c0ca33", "#ffb300", "#f4511e", "#6d4c41"];
@@ -152,6 +153,8 @@ export default function Painel() {
         )}
       </section>
 
+      <PastureCheckCard check={stats.pasture_check ?? null} />
+
       <section className="card" aria-labelledby="pn-modelo">
         <h2 id="pn-modelo" className="card-title" style={{ marginTop: 0 }}>Modelo de estimativa</h2>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
@@ -270,5 +273,63 @@ function Progress({ label, current, target }: { label: string; current: number; 
         <div style={{ width: `${pct}%`, height: "100%", background: "var(--primary)" }} />
       </div>
     </div>
+  );
+}
+
+/** Quanto a conta de distância do pasto erra, medido nas coletas com balança. */
+function PastureCheckCard({ check }: { check: PastureCheck | null }) {
+  const needed = check?.min_animals_for_correction ?? 5;
+  let body: ReactNode;
+  if (!check) {
+    body = (
+      <p className="small muted" style={{ margin: 0 }}>
+        Ainda não há fotos do jeito do pasto. Na coleta com balança, depois das fotos do ponto, tire 1 ou 2 com o celular
+        na mão, de onde estiver.
+      </p>
+    );
+  } else if (check.n_animals === 0 || check.ratio_median == null) {
+    body = (
+      <p className="small muted" style={{ margin: 0 }}>
+        {check.n_handheld_photos ?? 0} foto(s) do pasto recebida(s), mas ainda nenhuma comparação: o app precisa achar o
+        animal e calcular a distância nas fotos do pasto e nas do ponto da mesma coleta.
+      </p>
+    );
+  } else {
+    const diff = (check.ratio_median - 1) * 100;
+    body = (
+      <dl className="small" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px", margin: 0 }}>
+        <dt>Animais conferidos</dt>
+        <dd style={{ margin: 0 }}>
+          <strong>{check.n_animals}</strong>
+        </dd>
+        <dt>Erro típico</dt>
+        <dd style={{ margin: 0 }}>
+          <strong>{formatNumber(check.error_pct_median ?? 0, 1)}%</strong> no tamanho do animal
+        </dd>
+        <dt>Tendência</dt>
+        <dd style={{ margin: 0 }}>
+          {Math.abs(diff) < 1
+            ? "sem tendência"
+            : `mede o animal ${formatNumber(Math.abs(diff), 1)}% ${diff > 0 ? "maior" : "menor"} que o real`}
+        </dd>
+        <dt>Correção</dt>
+        <dd style={{ margin: 0 }}>
+          {check.correction != null
+            ? "pronta: entra no próximo treino e na pesagem na mão"
+            : check.n_animals < needed
+              ? `a partir de ${needed} animais (faltam ${needed - check.n_animals})`
+              : "erro grande demais para corrigir sozinho: confira a altura do celular nos Ajustes"}
+        </dd>
+      </dl>
+    );
+  }
+  return (
+    <section className="card" aria-labelledby="pn-pasto">
+      <h2 id="pn-pasto" className="card-title" style={{ marginTop: 0 }}>Conferência do pasto</h2>
+      <p className="small" style={{ marginTop: 0 }}>
+        Compara o tamanho do animal nas fotos do jeito do pasto com as fotos do ponto (distância medida).
+      </p>
+      {body}
+    </section>
   );
 }

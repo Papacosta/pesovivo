@@ -21,7 +21,8 @@ from ..config import settings
 from ..models import Animal, CapturePoint, ModelVersion, Photo, Weighing
 from .estimator import FEATURE_NAMES, build_feature_row, create_estimator
 from .features import extract_mask_features
-from .geometry import fixed_point_cm_per_px
+from .geometry import GeometryError
+from .pasture_check import is_handheld, photo_scale, scale_check
 from .image_quality import mask_touches_border
 from .segmentation import get_segmenter
 from .storage import photo_abs_path
@@ -38,10 +39,25 @@ class TrainingDataset:
     groups: List[str] = field(default_factory=list)
     n_photos: int = 0
     skipped: List[str] = field(default_factory=list)
+    # Foto "do jeito do pasto" (na mão)? Entra só no modelo portátil.
+    handheld: List[bool] = field(default_factory=list)
+    weighing_ids: List[str] = field(default_factory=list)
 
     @property
     def n_animals(self) -> int:
         return len(set(self.groups))
+
+    def subset(self, keep: List[bool]) -> "TrainingDataset":
+        idx = [i for i, k in enumerate(keep) if k]
+        return TrainingDataset(
+            rows=[self.rows[i] for i in idx],
+            y=[self.y[i] for i in idx],
+            groups=[self.groups[i] for i in idx],
+            n_photos=len(idx),
+            skipped=list(self.skipped),
+            handheld=[self.handheld[i] for i in idx],
+            weighing_ids=[self.weighing_ids[i] for i in idx],
+        )
 
 
 def load_training_dataset(db: Session) -> TrainingDataset:
@@ -94,9 +110,19 @@ def load_training_dataset(db: Session) -> TrainingDataset:
 
         cp_id = photo.capture_point_id or weighing.capture_point_id
         cp = capture_points.get(cp_id)
+        handheld = is_handheld(photo.sensors)
+        try:
+            cm_per_px, geo = photo_scale(
+                mask, sensors=photo.sensors, capture_point_distance_cm=cp["distance_cm"] if cp else None
+            )
+        except GeometryError as exc:
+            dataset.skipped.append(f"{photo.id}: foto do jeito do pasto sem distância ({exc})")
+            continue
+        if geo is not None:
+            cp = {"distance_cm": geo.ground_distance_cm, "camera_height_cm": geo.phone_height_cm}
         row = build_feature_row(
             mask_feats,
-            sensors=photo.sensors,
+            sensors=None if handheld else photo.sensors,
             animal={
                 "breed": animal.breed,
                 "sex": animal.sex,
@@ -105,11 +131,13 @@ def load_training_dataset(db: Session) -> TrainingDataset:
                 "bcs": animal.bcs,
             },
             capture_point=cp,
-            cm_per_px=fixed_point_cm_per_px(cp["distance_cm"] if cp else None, w, h),
+            cm_per_px=cm_per_px,
         )
         dataset.rows.append(row)
         dataset.y.append(float(weighing.weight_kg))
         dataset.groups.append(animal.id)
+        dataset.handheld.append(handheld)
+        dataset.weighing_ids.append(weighing.id)
         dataset.n_photos += 1
 
     if not dataset.rows:
@@ -126,7 +154,9 @@ def train_model(
     activate: bool = True,
 ) -> ModelVersion:
     """Treina, avalia por animal e registra uma nova versão do modelo."""
-    dataset = load_training_dataset(db)
+    full = load_training_dataset(db)
+    # O modelo principal (celular fixo) usa só as fotos do ponto de captura.
+    dataset = full.subset([not h for h in full.handheld])
     if dataset.n_animals < settings.min_animals_for_model:
         raise TrainingUnavailableError(
             f"São necessários ao menos {settings.min_animals_for_model} animais "
@@ -144,7 +174,7 @@ def train_model(
     estimator.save(str(artifact_path))
 
     # Modelo "portátil" (medidas em cm + proporções) para as fotos na mão.
-    portable = _train_portable(dataset, algorithm, version)
+    portable = _train_portable(full, algorithm, version)
     if portable:
         metrics = {**metrics, "portable": portable}
 
@@ -174,11 +204,20 @@ def _train_portable(dataset: TrainingDataset, algorithm: str, version: str) -> D
     Devolve o resumo para guardar em `metrics["portable"]`, ou None se não houver
     animais suficientes com ponto de captura (distância medida).
     """
+    # Conferência pasto x ponto de captura; com animais suficientes vira
+    # correção da escala das fotos na mão (aqui e na pesagem no pasto).
+    check = scale_check(
+        (dataset.weighing_ids[i], dataset.handheld[i], r.get("length_cm")) for i, r in enumerate(dataset.rows)
+    )
+    correction = check.get("correction")
     idx = [i for i, r in enumerate(dataset.rows) if r.get("length_cm") is not None]
     groups = [dataset.groups[i] for i in idx]
     if len(set(groups)) < max(3, min(settings.min_animals_for_model, 10)):
         return None
-    rows = [dataset.rows[i] for i in idx]
+    rows = [
+        correct_handheld_row(dataset.rows[i], correction) if dataset.handheld[i] else dataset.rows[i]
+        for i in idx
+    ]
     y = [dataset.y[i] for i in idx]
     estimator = create_estimator(algorithm, feature_set="portable")
     cv = estimator.cross_validate(rows, y, groups)
@@ -192,7 +231,23 @@ def _train_portable(dataset: TrainingDataset, algorithm: str, version: str) -> D
         "interval_half_width_kg": cv.get("interval_half_width_kg"),
         "n_photos": len(rows),
         "n_animals": len(set(groups)),
+        "n_handheld_photos": sum(1 for i in idx if dataset.handheld[i]),
+        "pasture_check": check,
+        "scale_correction": correction,
     }
+
+
+def correct_handheld_row(row: Dict[str, Any], correction: float | None) -> Dict[str, Any]:
+    """Divide as medidas em cm da foto na mão pela correção (área: ao quadrado)."""
+    if not correction:
+        return row
+    out = dict(row)
+    for name in ("length_cm", "body_height_cm", "thorax_height_cm"):
+        if out.get(name) is not None:
+            out[name] = out[name] / correction
+    if out.get("area_m2") is not None:
+        out["area_m2"] = out["area_m2"] / (correction * correction)
+    return out
 
 
 def model_status(db: Session) -> Dict[str, Any]:

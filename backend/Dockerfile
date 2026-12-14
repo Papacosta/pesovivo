@@ -17,6 +17,9 @@ COPY requirements.txt requirements-ml.txt ./
 ARG INSTALL_ML=false
 RUN pip install --no-cache-dir -r requirements.txt \
     && if [ "$INSTALL_ML" = "true" ]; then pip install --no-cache-dir -r requirements-ml.txt; fi
+# Baixa o recortador (YOLO) já no build: o servidor não depende de internet
+# para baixá-lo depois e não perde o arquivo quando o contêiner é recriado.
+RUN if [ "$INSTALL_ML" = "true" ]; then python -c "from ultralytics import YOLO; YOLO('yolov8n-seg.pt')"; fi
 
 COPY . .
 

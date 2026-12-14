@@ -25,6 +25,8 @@ from ..schemas import PhotoOut
 from ..services import image_quality as iq
 from ..services.sensors import normalize_sensor_payload
 from ..services.segmentation import get_segmenter
+from ..services.geometry import GeometryError
+from ..services.pasture_check import is_handheld, length_cm, photo_scale
 from ..services.storage import decode_image, photo_abs_path, save_photo
 from ..utils import ensure_utc, utcnow
 
@@ -52,13 +54,6 @@ async def upload_photo(
     if not weighing:
         raise HTTPException(status_code=404, detail="Pesagem não encontrada.")
 
-    # Limite do protocolo (3 a 5 fotos por sessão; tolera deduplicação).
-    if len(weighing.photos) >= settings.max_photos_per_weighing + 2:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Máximo de {settings.max_photos_per_weighing + 2} fotos por sessão.",
-        )
-
     raw = await file.read()
     if len(raw) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(
@@ -77,6 +72,21 @@ async def upload_photo(
             payload_sensors = json.loads(sensors)
         except json.JSONDecodeError as exc:
             raise HTTPException(status_code=422, detail="Campo 'sensors' não é JSON válido.") from exc
+
+    # Limite do protocolo (3 a 5 fotos por sessão; tolera deduplicação). As
+    # fotos "do jeito do pasto" são extras e têm limite próprio.
+    handheld = is_handheld(payload_sensors)
+    same_kind = [p for p in weighing.photos if is_handheld(p.sensors) == handheld]
+    limit = MAX_HANDHELD_PHOTOS if handheld else settings.max_photos_per_weighing + 2
+    if len(same_kind) >= limit:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Máximo de {limit} fotos do jeito do pasto por coleta."
+                if handheld
+                else f"Máximo de {limit} fotos por sessão."
+            ),
+        )
 
     # --- Qualidade da imagem -------------------------------------------
     quality = iq.analyze_image(image)
@@ -98,6 +108,12 @@ async def upload_photo(
         try:
             mask = get_segmenter().segment(image)
             iq.apply_mask_quality(quality, mask)
+            if mask is None or not mask.any():
+                quality.setdefault("warnings", []).append(
+                    "Nenhum animal encontrado na foto. Confira o enquadramento."
+                )
+            else:
+                _measure(quality, mask, sensor_payload, weighing)
         except Exception:  # segmentação nunca deve bloquear a coleta
             quality["mask_touches_border"] = None
 
@@ -129,6 +145,30 @@ async def upload_photo(
     db.commit()
     db.refresh(photo)
     return photo
+
+
+MAX_HANDHELD_PHOTOS = 3
+
+
+def _measure(quality: dict, mask, sensors: dict, weighing: Weighing) -> None:
+    """Guarda o comprimento do animal (e a distância calculada, na foto do pasto).
+
+    Serve para comparar a conta do pasto com a distância medida no ponto de
+    captura (ver services/pasture_check.py).
+    """
+    cp = weighing.capture_point
+    try:
+        scale, geo = photo_scale(
+            mask, sensors=sensors, capture_point_distance_cm=cp.distance_cm if cp else None
+        )
+    except GeometryError as exc:
+        quality.setdefault("warnings", []).append(f"Foto do jeito do pasto: {exc}")
+        return
+    value = length_cm(mask, scale)
+    if value is not None:
+        quality["length_cm"] = round(value, 1)
+    if geo is not None:
+        quality["ground_distance_cm"] = round(geo.ground_distance_cm, 1)
 
 
 @router.get("", response_model=list[PhotoOut])
