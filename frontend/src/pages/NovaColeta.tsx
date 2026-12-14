@@ -1,53 +1,92 @@
-import { useEffect, useState } from "react";
+/**
+ * Coletar com balança, numa tela só e pensada para muitos animais seguidos:
+ * brinco → peso → um toque (3 fotos) → Salvar. Depois de salvar a tela já
+ * fica pronta para o próximo animal (ponto lembrado, câmera aberta).
+ *
+ * - O brinco é digitado; se for novo, o servidor cadastra o animal sozinho.
+ * - Horário e luz são preenchidos sozinhos (relógio e brilho das fotos).
+ * - Jejum e observações ficam em "Mais detalhes", fechado.
+ */
+import { useEffect, useRef, useState } from "react";
 import CameraView, { type CapturedShot } from "../components/CameraView";
 import { api } from "../api";
 import { cacheGet, cacheSet, enqueue, localSettings, syncQueue } from "../lib/queue";
-import { nowIso, uuid } from "../lib/format";
+import { CATEGORY_LABELS, nowIso, uuid } from "../lib/format";
 import { showToast } from "../lib/toast";
 import { setUnsavedWork } from "../lib/navGuard";
+import { lightFromBrightness, timeOfDayNow } from "../lib/conditions";
 import PageHeader from "../components/PageHeader";
+import CategoryPicker from "../components/CategoryPicker";
+import RecentWeighings from "../components/RecentWeighings";
 import type { Animal, CapturePoint } from "../types";
 
 const MIN_PHOTOS = 3;
 const MAX_PHOTOS = 5;
+const BURST = 3;
 /** Faixa plausível de peso vivo de bovinos (evita erro de digitação, ex.: 4120). */
 const MIN_WEIGHT = 20;
 const MAX_WEIGHT = 1500;
 
 export default function NovaColeta() {
-  const [step, setStep] = useState<1 | 2>(1);
   const [points, setPoints] = useState<CapturePoint[]>(() => cacheGet<CapturePoint[]>("capturePoints", []));
   const [animals, setAnimals] = useState<Animal[]>(() => cacheGet<Animal[]>("animals", []));
   const [capturePointId, setCapturePointId] = useState<string>(localSettings.capturePointId ?? "");
-  const [animalId, setAnimalId] = useState<string>("");
+  const [changingPoint, setChangingPoint] = useState(false);
+  const [earTag, setEarTag] = useState("");
+  const [category, setCategory] = useState("");
   const [weight, setWeight] = useState("");
-  const [light, setLight] = useState("sol");
-  const [timeOfDay, setTimeOfDay] = useState("manha");
   const [fasting, setFasting] = useState<boolean | null>(null);
   const [notes, setNotes] = useState("");
   const [photos, setPhotos] = useState<CapturedShot[]>([]);
   const [saving, setSaving] = useState(false);
-  const [triedNext, setTriedNext] = useState(false);
+  const [tried, setTried] = useState(false);
+  const [recentKey, setRecentKey] = useState(0);
+  const tagRef = useRef<HTMLInputElement | null>(null);
+
+  function refreshAnimals() {
+    api
+      .listAnimals()
+      .then((list) => {
+        setAnimals(list);
+        cacheSet("animals", list);
+      })
+      .catch(() => undefined);
+  }
 
   useEffect(() => {
-    api.listCapturePoints().then((list) => { setPoints(list); cacheSet("capturePoints", list); }).catch(() => undefined);
-    api.listAnimals().then((list) => { setAnimals(list); cacheSet("animals", list); }).catch(() => undefined);
+    api
+      .listCapturePoints()
+      .then((list) => {
+        setPoints(list);
+        cacheSet("capturePoints", list);
+      })
+      .catch(() => undefined);
+    refreshAnimals();
   }, []);
 
-  const selectedPoint = points.find((p) => p.id === capturePointId) ?? null;
-  const selectedAnimal = animals.find((a) => a.id === animalId) ?? null;
+  // Ponto de captura: o último usado, ou o único cadastrado. Fica lembrado.
+  const selectedPoint =
+    points.find((p) => p.id === capturePointId) ?? (points.length === 1 ? points[0] : null);
+  useEffect(() => {
+    if (selectedPoint) localSettings.capturePointId = selectedPoint.id;
+  }, [selectedPoint]);
+
+  const tag = earTag.trim();
+  const known = tag ? animals.find((a) => a.ear_tag.toLowerCase() === tag.toLowerCase()) ?? null : null;
   const weightNum = Number(weight.replace(",", "."));
   const weightError = !weight
     ? "Informe o peso da balança."
     : !Number.isFinite(weightNum) || weightNum < MIN_WEIGHT || weightNum > MAX_WEIGHT
       ? `O peso deve ficar entre ${MIN_WEIGHT} e ${MAX_WEIGHT} kg. Confira se não sobrou ou faltou um dígito.`
       : null;
+  const pointCount = photos.filter((p) => !p.handheld).length;
+  const pastureCount = photos.length - pointCount;
   const missing = [
     !selectedPoint && "ponto de captura",
-    !selectedAnimal && "animal",
-    weightError && "peso válido",
+    !tag && "brinco",
+    weightError && "peso",
+    pointCount < MIN_PHOTOS && `${MIN_PHOTOS - pointCount} foto(s)`,
   ].filter(Boolean) as string[];
-  const step1Valid = missing.length === 0;
 
   // Fotos tiradas e ainda não salvas: avisa antes de sair da tela.
   useEffect(() => {
@@ -56,12 +95,22 @@ export default function NovaColeta() {
   }, [photos.length]);
 
   async function handleSave() {
-    if (!selectedPoint || !selectedAnimal || photos.length < MIN_PHOTOS) return;
+    setTried(true);
+    if (missing.length > 0 || !selectedPoint) {
+      if (!tag) tagRef.current?.focus();
+      else if (weightError) document.getElementById("peso")?.focus();
+      return;
+    }
     setSaving(true);
     try {
       const weighingId = uuid();
       const createdAt = Date.now();
       const capturedAt = nowIso();
+      const period = timeOfDayNow();
+      const pointShots = photos.filter((p) => !p.handheld);
+      const avgBrightness = pointShots.length
+        ? pointShots.reduce((sum, p) => sum + p.quality.brightness, 0) / pointShots.length
+        : null;
 
       await enqueue({
         kind: "weighing",
@@ -69,12 +118,13 @@ export default function NovaColeta() {
         createdAt,
         payload: {
           id: weighingId,
-          animal_id: selectedAnimal.id,
+          // Animal conhecido vai pelo id; brinco novo é cadastrado pelo servidor.
+          ...(known ? { animal_id: known.id } : { ear_tag: tag, category: category || null }),
           capture_point_id: selectedPoint.id,
           weight_kg: weightNum,
           weighed_at: capturedAt,
-          light_condition: light,
-          time_of_day: timeOfDay,
+          light_condition: lightFromBrightness(avgBrightness, period),
+          time_of_day: period,
           fasting,
           notes: notes || null,
         },
@@ -95,18 +145,26 @@ export default function NovaColeta() {
         });
       }
 
+      // Pronto para o próximo animal: limpa só o que é deste animal.
       photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
       setPhotos([]);
       setUnsavedWork(null);
+      setEarTag("");
+      setCategory("");
+      setWeight("");
+      setFasting(null);
+      setNotes("");
+      setTried(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      tagRef.current?.focus();
 
-      showToast("Coleta salva no celular. Enviando ao servidor…", "success");
+      showToast(`Brinco ${tag} salvo. Pode pesar o próximo.`, "success");
       const result = await syncQueue();
-      if (result.pending === 0) {
-        showToast("Coleta enviada ao servidor.", "success");
-      } else if (result.errors.length) {
-        showToast("Coleta salva no celular. Será enviada quando houver internet.", "info");
+      if (result.pending > 0 && result.errors.length) {
+        showToast("Sem conexão: a coleta fica no celular e é enviada quando a internet voltar.", "info");
       }
-      window.location.hash = "/painel";
+      refreshAnimals();
+      setRecentKey((k) => k + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -114,204 +172,118 @@ export default function NovaColeta() {
     }
   }
 
-  const steps = (
-    <ol className="steps" aria-label="Etapas da coleta">
-      <li aria-current={step === 1 ? "step" : undefined}>1. Dados da pesagem</li>
-      <li aria-current={step === 2 ? "step" : undefined}>2. Fotos</li>
-    </ol>
-  );
-
-  if (step === 1) {
-    return (
-      <div>
-        <PageHeader
-          title="Coletar com balança"
-          description="Registre o peso real da balança e tire de 3 a 5 fotos de lado. É com essas coletas que o app aprende a estimar o peso."
-        />
-        {steps}
-
-        <form
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            setTriedNext(true);
-            if (step1Valid) {
-              setStep(2);
-              return;
-            }
-            // Leva o foco ao primeiro campo com problema.
-            const first = !selectedPoint ? "ponto" : !selectedAnimal ? "animal" : "peso";
-            document.getElementById(first)?.focus();
-          }}
-        >
-          <p className="form-note">
-            Campos com <span className="req">*</span> são obrigatórios.
-          </p>
-
-          <div className="card">
-            <div className="field">
-              <label htmlFor="ponto" className="field-label">
-                Ponto de captura <span className="req">*</span>
-              </label>
-              {points.length === 0 ? (
-                <p className="small" style={{ margin: 0 }}>
-                  Nenhum ponto cadastrado. <a href="#/pontos">Cadastre o ponto fixo da câmera</a> primeiro.
-                </p>
-              ) : (
-                <select
-                  id="ponto"
-                  required
-                  value={capturePointId}
-                  onChange={(e) => setCapturePointId(e.target.value)}
-                  aria-invalid={triedNext && !selectedPoint}
-                >
-                  <option value="">Selecione o ponto…</option>
-                  {points.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — {p.distance_cm} cm de distância, {p.camera_height_cm} cm de altura
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="field">
-              <label htmlFor="animal" className="field-label">
-                Animal <span className="req">*</span>
-              </label>
-              {animals.length === 0 ? (
-                <p className="small" style={{ margin: 0 }}>
-                  Nenhum animal cadastrado. <a href="#/animais">Cadastre o animal</a> primeiro.
-                </p>
-              ) : (
-                <select
-                  id="animal"
-                  required
-                  value={animalId}
-                  onChange={(e) => setAnimalId(e.target.value)}
-                  aria-invalid={triedNext && !selectedAnimal}
-                >
-                  <option value="">Selecione pelo brinco…</option>
-                  {animals.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      Brinco {a.ear_tag}
-                      {a.breed ? ` — ${a.breed}` : ""}
-                      {a.category ? ` (${a.category})` : ""}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          <fieldset className="card" style={{ border: 0, margin: "0 0 12px" }}>
-            <legend className="card-title" style={{ float: "left", width: "100%", marginBottom: 8 }}>
-              Pesagem na balança
-            </legend>
-            <div className="form-row" style={{ clear: "both" }}>
-              <div className="field">
-                <label htmlFor="peso" className="field-label">
-                  Peso (kg) <span className="req">*</span>
-                </label>
-                <input
-                  id="peso"
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  required
-                  value={weight}
-                  onChange={(e) => setWeight(e.target.value)}
-                  placeholder="Ex.: 412"
-                  aria-invalid={triedNext && Boolean(weightError)}
-                  aria-describedby="peso-ajuda peso-erro"
-                />
-                <span id="peso-ajuda" className="field-hint">
-                  Peso mostrado na balança, entre {MIN_WEIGHT} e {MAX_WEIGHT} kg.
-                </span>
-                {triedNext && weightError && (
-                  <span id="peso-erro" className="field-error">
-                    {weightError}
-                  </span>
-                )}
-              </div>
-              <div className="form-row two">
-                <div className="field">
-                  <label htmlFor="luz" className="field-label">Luz</label>
-                  <select id="luz" value={light} onChange={(e) => setLight(e.target.value)}>
-                    <option value="sol">Sol pleno</option>
-                    <option value="sombra">Sombra</option>
-                    <option value="nebuloso">Nublado</option>
-                    <option value="artificial">Luz artificial</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="horario" className="field-label">Horário</label>
-                  <select id="horario" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value)}>
-                    <option value="manha">Manhã</option>
-                    <option value="tarde">Tarde</option>
-                    <option value="noite">Noite</option>
-                  </select>
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor="jejum" className="field-label">O animal estava em jejum?</label>
-                <select
-                  id="jejum"
-                  value={fasting === null ? "" : String(fasting)}
-                  onChange={(e) => setFasting(e.target.value === "" ? null : e.target.value === "true")}
-                >
-                  <option value="">Não sei / não informado</option>
-                  <option value="true">Sim</option>
-                  <option value="false">Não</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="obs" className="field-label">Observações</label>
-                <textarea
-                  id="obs"
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Ex.: animal agitado, sombra parcial…"
-                />
-              </div>
-            </div>
-          </fieldset>
-
-          {triedNext && !step1Valid && (
-            <div className="alert alert-error" role="alert">
-              <strong>Falta preencher:</strong> {missing.join(", ")}.
-            </div>
-          )}
-          <button type="submit" className="btn btn-primary btn-block btn-lg">
-            Continuar para as fotos →
-          </button>
-        </form>
-      </div>
-    );
-  }
-
   return (
     <div>
       <PageHeader
         title="Coletar com balança"
-        action={
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setStep(1)}>
-            ← Voltar aos dados
-          </button>
-        }
+        description="Brinco, peso e um toque na foto. É com essas coletas que o app aprende a estimar o peso."
       />
-      {steps}
 
-      <div className="card small">
-        <strong>Brinco {selectedAnimal?.ear_tag}</strong> · {selectedAnimal?.breed ?? "raça não informada"} ·{" "}
-        {weightNum.toLocaleString("pt-BR")} kg
-        <div className="muted">
-          {selectedPoint?.name}: câmera a {selectedPoint?.distance_cm} cm de distância e {selectedPoint?.camera_height_cm} cm
-          de altura
+      {/* Ponto de captura: lembrado; a escolha só aparece quando precisa. */}
+      {points.length === 0 ? (
+        <div className="alert alert-warn" role="status">
+          <strong>Falta o ponto de captura</strong>
+          <a href="#/pontos">Cadastre onde o celular fica fixo</a> (distância e altura) antes de coletar.
         </div>
+      ) : selectedPoint && !changingPoint ? (
+        <p className="small muted" style={{ margin: "0 0 8px" }}>
+          Ponto: <strong>{selectedPoint.name}</strong> · {selectedPoint.distance_cm} cm de distância,{" "}
+          {selectedPoint.camera_height_cm} cm de altura
+          {points.length > 1 && (
+            <>
+              {" · "}
+              <a
+                href="#/coletar"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setChangingPoint(true);
+                }}
+              >
+                trocar
+              </a>
+            </>
+          )}
+        </p>
+      ) : (
+        <div className="card">
+          <div className="field">
+            <label htmlFor="ponto" className="field-label">
+              Ponto de captura
+            </label>
+            <select
+              id="ponto"
+              value={selectedPoint?.id ?? ""}
+              onChange={(e) => {
+                setCapturePointId(e.target.value);
+                setChangingPoint(false);
+              }}
+              aria-invalid={tried && !selectedPoint}
+            >
+              <option value="">Selecione o ponto…</option>
+              {points.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} — {p.distance_cm} cm de distância, {p.camera_height_cm} cm de altura
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="form-row two">
+          <div className="field">
+            <label htmlFor="brinco" className="field-label">
+              Brinco
+            </label>
+            <input
+              id="brinco"
+              ref={tagRef}
+              type="text"
+              autoComplete="off"
+              list="brincos-conhecidos"
+              value={earTag}
+              onChange={(e) => setEarTag(e.target.value)}
+              placeholder="Ex.: 1042"
+              aria-invalid={tried && !tag}
+              aria-describedby="brinco-info"
+            />
+            <datalist id="brincos-conhecidos">
+              {animals.map((a) => (
+                <option key={a.id} value={a.ear_tag} />
+              ))}
+            </datalist>
+            <span id="brinco-info" className="field-hint">
+              {!tag
+                ? "Número do brinco."
+                : known
+                  ? `Já cadastrado${known.category ? ` · ${CATEGORY_LABELS[known.category] ?? known.category}` : ""}.`
+                  : "Animal novo: é cadastrado ao salvar."}
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="peso" className="field-label">
+              Peso (kg)
+            </label>
+            <input
+              id="peso"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+              placeholder="Ex.: 412"
+              aria-invalid={tried && Boolean(weightError)}
+              aria-describedby="peso-info"
+            />
+            <span id="peso-info" className={tried && weightError ? "field-error" : "field-hint"}>
+              {tried && weightError ? weightError : "Peso da balança."}
+            </span>
+          </div>
+        </div>
+        {tag && !known && (
+          <CategoryPicker id="nc-cat" label="Categoria (opcional)" value={category} onChange={setCategory} />
+        )}
       </div>
 
       <CameraView
@@ -320,23 +292,64 @@ export default function NovaColeta() {
         photos={photos}
         onCapture={(shot) => setPhotos((prev) => [...prev, shot])}
         onRemovePhoto={(id) => setPhotos((prev) => prev.filter((p) => p.id !== id))}
+        pastureShots
+        burst={BURST}
       />
+
+      <details className="card" style={{ padding: "4px 12px", marginTop: 12 }}>
+        <summary className="small">Mais detalhes (opcional): jejum e observações</summary>
+        <div className="field" style={{ marginTop: 8 }}>
+          <label htmlFor="jejum" className="field-label">
+            O animal estava em jejum?
+          </label>
+          <select
+            id="jejum"
+            value={fasting === null ? "" : String(fasting)}
+            onChange={(e) => setFasting(e.target.value === "" ? null : e.target.value === "true")}
+          >
+            <option value="">Não sei / não informado</option>
+            <option value="true">Sim</option>
+            <option value="false">Não</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="obs" className="field-label">
+            Observações
+          </label>
+          <textarea
+            id="obs"
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Ex.: animal agitado, sombra parcial…"
+          />
+        </div>
+      </details>
 
       <button
         type="button"
         className="btn btn-primary btn-block btn-lg"
         style={{ marginTop: 12 }}
-        disabled={photos.length < MIN_PHOTOS || saving}
-        onClick={handleSave}
+        disabled={saving}
+        onClick={() => void handleSave()}
         aria-describedby="salvar-ajuda"
       >
-        {saving ? "Salvando…" : `Salvar coleta (${photos.length} de ${MIN_PHOTOS}–${MAX_PHOTOS} fotos)`}
+        {saving
+          ? "Salvando…"
+          : `Salvar coleta (${pointCount} de ${MIN_PHOTOS}–${MAX_PHOTOS} fotos${pastureCount ? ` + ${pastureCount} do pasto` : ""})`}
       </button>
-      <p id="salvar-ajuda" className="small muted" style={{ textAlign: "center" }}>
-        {photos.length < MIN_PHOTOS
-          ? `Tire mais ${MIN_PHOTOS - photos.length} foto(s) para poder salvar.`
-          : "A coleta fica salva no celular e é enviada quando houver internet."}
+      <p
+        id="salvar-ajuda"
+        className="small"
+        role={tried && missing.length ? "alert" : undefined}
+        style={{ textAlign: "center", color: tried && missing.length ? "var(--danger)" : "var(--text-muted)" }}
+      >
+        {missing.length
+          ? `Falta: ${missing.join(", ")}.`
+          : "Pronto para salvar. Sem internet, a coleta fica no celular e é enviada depois."}
       </p>
+
+      <RecentWeighings key={recentKey} animals={animals} />
     </div>
   );
 }

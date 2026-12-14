@@ -1,12 +1,14 @@
 interface TiltIndicatorProps {
   tiltDeg: number | null;
-  beta: number | null;
-  gamma: number | null;
+  /** Lente abaixo (+) ou acima (−) do horizonte. */
+  pitch: number | null;
+  /** Horizonte torto na imagem. */
+  roll: number | null;
   maxTilt: number;
 }
 
 /** Nível de bolha: mostra inclinação e bloqueia o disparo acima da tolerância. */
-export default function TiltIndicator({ tiltDeg, beta, gamma, maxTilt }: TiltIndicatorProps) {
+export default function TiltIndicator({ tiltDeg, pitch, roll, maxTilt }: TiltIndicatorProps) {
   if (tiltDeg === null) {
     return (
       <div className="card small muted" style={{ padding: 10, marginBottom: 8 }}>
@@ -18,8 +20,15 @@ export default function TiltIndicator({ tiltDeg, beta, gamma, maxTilt }: TiltInd
   const ok = tiltDeg <= maxTilt;
   const near = tiltDeg <= maxTilt * 0.6;
   const color = near ? "var(--success)" : ok ? "var(--warning)" : "var(--danger)";
-  const bubbleX = Math.max(-42, Math.min(42, (gamma ?? 0) * 5));
-  const bubbleY = Math.max(-42, Math.min(42, (beta ?? 0) * 5));
+  // Bolha: para os lados = horizonte torto; para cima/baixo = lente torta.
+  const bubbleX = Math.max(-42, Math.min(42, (roll ?? 0) * 5));
+  const bubbleY = Math.max(-42, Math.min(42, (pitch ?? 0) * 5));
+  const hint =
+    pitch !== null && roll !== null && Math.abs(pitch) >= Math.abs(roll)
+      ? pitch > 0
+        ? "a lente aponta para baixo"
+        : "a lente aponta para cima"
+      : "o horizonte está torto";
 
   return (
     <div className="card" style={{ padding: 10, marginBottom: 8 }}>
@@ -62,7 +71,7 @@ export default function TiltIndicator({ tiltDeg, beta, gamma, maxTilt }: TiltInd
         />
       </div>
       <div className="small muted" style={{ marginTop: 4 }}>
-        Limite: {maxTilt}°. {ok ? "Nivelado, pode fotografar." : "Endireite o tripé antes de fotografar."}
+        Limite: {maxTilt}°. {ok ? "Nivelado, pode fotografar." : `Endireite o tripé: ${hint}.`}
       </div>
     </div>
   );

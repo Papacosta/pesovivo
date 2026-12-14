@@ -28,7 +28,13 @@ export interface OrientationReading {
   beta: number | null;
   gamma: number | null;
   absolute: boolean | null;
+  /** Desnível no tripé: 0 = lente reta e horizonte reto. */
   tilt_deg: number | null;
+  /** Lente abaixo do horizonte (+) ou acima (−), em graus. */
+  pitch_deg?: number | null;
+  /** Horizonte torto na imagem, em graus. */
+  roll_deg?: number | null;
+  screen_angle?: number;
 }
 
 export interface MotionReading {
@@ -75,6 +81,8 @@ export interface SensorSnapshot {
   depth: DepthReading;
   device: { user_agent: string | null; platform: string | null };
   quality?: { warnings: string[]; sensor_score: number };
+  /** "handheld" = foto "do jeito do pasto" (na mão, de onde a pessoa estiver). */
+  capture_style?: "handheld";
 }
 
 export interface PhotoQuality {
@@ -110,6 +118,8 @@ export interface Photo {
 export interface Weighing {
   id: string;
   animal_id: string;
+  /** Brinco do animal (vem junto da pesagem). */
+  ear_tag?: string | null;
   capture_point_id: string | null;
   weight_kg: number;
   weighed_at: string;
@@ -169,6 +179,17 @@ export interface DashboardStats {
   by_sex: Record<string, number>;
   warnings: string[];
   model_status: ModelStatus;
+  pasture_check?: PastureCheck | null;
+}
+
+/** Fotos "do jeito do pasto" comparadas com as do ponto de captura. */
+export interface PastureCheck {
+  n_animals: number;
+  n_handheld_photos?: number;
+  ratio_median: number | null;
+  error_pct_median: number | null;
+  correction: number | null;
+  min_animals_for_correction?: number;
 }
 
 export interface Estimate {
@@ -216,7 +237,10 @@ export type QueueItem =
       kind: "passage";
       id: string;
       createdAt: number;
-      capturePointId: string;
+      /** Ausente em itens antigos da fila: tratar como "fixed". */
+      mode?: PassageMode;
+      capturePointId: string | null;
+      category?: string | null;
       startedAt: string;
       endedAt: string;
       earTag: string | null;
@@ -230,10 +254,16 @@ export interface PassageQueuedFrame {
   detection: Record<string, unknown>;
 }
 
+export type PassageMode = "fixed" | "handheld";
+/** "Saiu como esperado?": ok = sim; low = achei baixo; high = achei alto. */
+export type PassageFeedback = "ok" | "low" | "high";
+
 export interface Passage {
   id: string;
-  capture_point_id: string;
+  mode: PassageMode;
+  capture_point_id: string | null;
   animal_id: string | null;
+  category: string | null;
   ear_tag: string | null;
   lot: string | null;
   started_at: string;
@@ -249,5 +279,7 @@ export interface Passage {
   n_frames_used: number;
   model_version: string | null;
   estimated_at: string | null;
+  feedback: PassageFeedback | null;
+  feedback_at: string | null;
   created_at: string;
 }

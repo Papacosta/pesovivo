@@ -1,5 +1,6 @@
 /** Orientação/inclinação do aparelho (DeviceOrientation + DeviceMotion). */
 import type { OrientationReading, MotionReading } from "../types";
+import { cameraPitchDeg, cameraRollDeg, screenAngle } from "../lib/handheldGeometry";
 
 let latestOrientation: OrientationReading = {
   available: false,
@@ -58,9 +59,16 @@ function handleOrientation(e: DeviceOrientationEvent) {
   const gamma = e.gamma ?? null;
   const absolute = e.absolute ?? null;
 
+  // Celular EM PÉ no tripé: nivelado = lente reta e horizonte reto.
+  // (A conta antiga, raiz de beta² + gamma², dava ~90° com o celular em pé.)
+  const angle = screenAngle();
   let tilt: number | null = null;
+  let pitch: number | null = null;
+  let roll: number | null = null;
   if (beta !== null && gamma !== null) {
-    tilt = Math.sqrt(beta * beta + gamma * gamma);
+    pitch = cameraPitchDeg(beta, gamma);
+    roll = cameraRollDeg(beta, gamma, angle);
+    tilt = Math.hypot(pitch, roll);
   }
 
   latestOrientation = {
@@ -70,6 +78,9 @@ function handleOrientation(e: DeviceOrientationEvent) {
     gamma,
     absolute,
     tilt_deg: tilt,
+    pitch_deg: pitch,
+    roll_deg: roll,
+    screen_angle: angle,
   };
   notify();
 }

@@ -26,24 +26,21 @@ export default defineConfig({
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
         // A tela de login e a API nunca saem do cache: precisam do servidor.
-        globIgnores: ["**/login.html"],
+        // O Painel (gráficos, ~400 KB) não fica guardado no celular: só é
+        // baixado quando aberto, e ele precisa da internet de qualquer forma.
+        globIgnores: ["**/login.html", "**/assets/Painel-*.js"],
         navigateFallbackDenylist: [/^\/login\.html/, /^\/api\//, /^\/photos\//],
+        // Fotos NÃO ficam guardadas no celular: cada uma tem centenas de KB e
+        // antes o cache podia passar de 100 MB. Só respostas pequenas da API
+        // ficam (para abrir sem internet), poucas e por pouco tempo.
         runtimeCaching: [
           {
-            urlPattern: /^https?.*\/api\/.*/,
+            urlPattern: ({ url }) => url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/photos/"),
             handler: "NetworkFirst",
             options: {
-              cacheName: "api-cache",
-              expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              cacheName: "api-cache-v2",
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 2, purgeOnQuotaError: true },
               networkTimeoutSeconds: 10,
-            },
-          },
-          {
-            urlPattern: /^https?.*\/photos\/.*/,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "photos-cache",
-              expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
             },
           },
         ],
@@ -55,7 +52,8 @@ export default defineConfig({
     host: true,
   },
   build: {
-    target: "es2022",
+    // Alvo mais antigo para abrir também em Android/Chrome desatualizado.
+    target: ["es2019", "chrome79", "safari13"],
     minify: "esbuild",
   },
 });

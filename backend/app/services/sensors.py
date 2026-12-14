@@ -15,6 +15,7 @@ import math
 from typing import Any, Dict, List, Tuple
 
 from ..config import settings
+from .geometry import camera_pitch_deg, level_tilt_deg
 
 
 # ---------------------------------------------------------------------------
@@ -81,18 +82,18 @@ def _deep_merge(base: Dict, incoming: Dict) -> Dict:
     return result
 
 
-def _compute_tilt_deg(alpha: float | None, beta: float | None, gamma: float | None) -> float | None:
-    """Inclinação absoluta (graus) aproximada pela norma do vetor (beta, gamma).
+def _compute_tilt_deg(beta: float | None, gamma: float | None, screen_angle: int = 0) -> float | None:
+    """Desnível do celular no tripé (graus): 0 = nivelado.
 
-    alpha = rotação em Z (bússola); beta = inclinação frontal (+frente/-trás);
-    gamma = inclinação lateral (+esquerda/-direita). A inclinação total do
-    dispositivo em relação à gravidade é a norma 2D de beta/gamma.
+    O celular fica EM PÉ, com a lente apontando para o animal. Nivelado é a
+    lente apontando reto (nem para cima nem para baixo) e o horizonte reto na
+    imagem. A conta antiga (norma de beta/gamma) media o quanto o celular
+    estava longe de ficar deitado numa mesa: em pé dava ~90° e todo disparo
+    parecia torto.
     """
-    if beta is None and gamma is None:
+    if beta is None or gamma is None:
         return None
-    b = beta if beta is not None else 0.0
-    g = gamma if gamma is not None else 0.0
-    return round(math.degrees(math.hypot(math.radians(b), math.radians(g))), 2)
+    return round(level_tilt_deg(float(beta), float(gamma), int(screen_angle or 0)), 2)
 
 
 def _sensor_score(payload: Dict[str, Any]) -> int:
@@ -112,10 +113,13 @@ def _sensor_score(payload: Dict[str, Any]) -> int:
 def _generate_warnings(payload: Dict[str, Any], image_brightness: float | None) -> List[str]:
     """Avisos baseados nos sensores e na imagem."""
     warnings: List[str] = []
+    # Foto "do jeito do pasto": na mão, apontada para o chão. Os avisos de
+    # tripé (inclinação e zoom) não valem para ela.
+    handheld = payload.get("capture_style") == "handheld"
 
     # Inclinação
     tilt = payload.get("orientation", {}).get("tilt_deg")
-    if tilt is not None and tilt > settings.max_tilt_deg:
+    if not handheld and tilt is not None and tilt > settings.max_tilt_deg:
         warnings.append(
             f"Celular inclinado {tilt:.1f}° (máx. {settings.max_tilt_deg}°). "
             "Endireite o tripé antes de fotografar."
@@ -136,7 +140,7 @@ def _generate_warnings(payload: Dict[str, Any], image_brightness: float | None) 
 
     # Zoom
     zoom = payload.get("camera", {}).get("zoom")
-    if zoom is not None and zoom != 1.0:
+    if not handheld and zoom is not None and zoom != 1.0:
         warnings.append(f"Zoom detectado ({zoom:.2f}x). Use zoom 1x (sem zoom digital/óptico).")
 
     return warnings
@@ -161,7 +165,12 @@ def normalize_sensor_payload(
 
     # Derivados
     ori = payload["orientation"]
-    ori["tilt_deg"] = _compute_tilt_deg(ori.get("alpha"), ori.get("beta"), ori.get("gamma"))
+    screen_angle = ori.get("screen_angle")
+    if screen_angle is None:
+        screen_angle = (payload.get("camera") or {}).get("screen_angle") or 0
+    ori["tilt_deg"] = _compute_tilt_deg(ori.get("beta"), ori.get("gamma"), screen_angle)
+    if ori.get("beta") is not None and ori.get("gamma") is not None:
+        ori["pitch_deg"] = round(camera_pitch_deg(float(ori["beta"]), float(ori["gamma"])), 2)
 
     # Score e avisos
     payload["quality"]["sensor_score"] = _sensor_score(payload)
