@@ -43,6 +43,8 @@ interface CameraViewProps {
 
 export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, onRemovePhoto }: CameraViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const [pinchHint, setPinchHint] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tilt, setTilt] = useState<number | null>(null);
@@ -119,6 +121,37 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
 
   const cleanupRef = useRef<(() => void)[]>([]);
 
+  // Dois dedos em cima da câmera NÃO podem aumentar o app inteiro (a pessoa
+  // perde a tela de vista). Aqui a foto precisa ser em 1×, porque o modelo
+  // compara o tamanho do animal na imagem com a distância medida no ponto de
+  // captura. Então a pinça só mostra um aviso.
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el) return;
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const block = (e: TouchEvent) => {
+      if (e.touches.length < 2) return;
+      e.preventDefault();
+      setPinchHint(true);
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => setPinchHint(false), 3000);
+    };
+    const stopGesture = (e: Event) => e.preventDefault();
+    el.addEventListener("touchstart", block, { passive: false });
+    el.addEventListener("touchmove", block, { passive: false });
+    el.addEventListener("gesturestart", stopGesture);
+    el.addEventListener("gesturechange", stopGesture);
+    el.addEventListener("gestureend", stopGesture);
+    return () => {
+      if (hideTimer) clearTimeout(hideTimer);
+      el.removeEventListener("touchstart", block);
+      el.removeEventListener("touchmove", block);
+      el.removeEventListener("gesturestart", stopGesture);
+      el.removeEventListener("gesturechange", stopGesture);
+      el.removeEventListener("gestureend", stopGesture);
+    };
+  }, []);
+
   // foto capturada
   const allChecked = checked.every(Boolean);
   const tiltBlocked = tilt !== null && tilt > maxTilt;
@@ -179,7 +212,19 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
         </div>
       )}
 
-      <div style={{ position: "relative", borderRadius: 12, overflow: "hidden", background: "#000" }}>
+      <div
+        ref={viewRef}
+        style={{
+          position: "relative",
+          borderRadius: 12,
+          overflow: "hidden",
+          background: "#000",
+          // Um dedo ainda rola a página; dois dedos não dão zoom no app.
+          touchAction: "pan-y",
+          userSelect: "none",
+          WebkitUserSelect: "none",
+        }}
+      >
         <video
           ref={videoRef}
           playsInline
@@ -202,9 +247,30 @@ export default function CameraView({ minPhotos, maxPhotos, photos, onCapture, on
           <line x1="34" y1="66" x2="36" y2="84" stroke="rgba(255,255,255,0.45)" strokeWidth="0.6" />
           <line x1="66" y1="66" x2="64" y2="84" stroke="rgba(255,255,255,0.45)" strokeWidth="0.6" />
         </svg>
+        {pinchHint && (
+          <div
+            role="status"
+            style={{
+              position: "absolute",
+              left: 8,
+              right: 8,
+              bottom: 8,
+              padding: "8px 12px",
+              borderRadius: 10,
+              background: "rgba(0,0,0,0.75)",
+              color: "#fff",
+              fontSize: "0.9rem",
+              fontWeight: 600,
+              textAlign: "center",
+            }}
+          >
+            Aqui a foto é sem zoom. Para enquadrar, chegue mais perto ou afaste-se.
+          </div>
+        )}
       </div>
       <p className="small muted" style={{ margin: "6px 0 8px" }}>
-        Encaixe o animal inteiro de lado, dentro da silhueta, sem usar zoom.
+        Encaixe o animal inteiro de lado, dentro da silhueta. Nesta tela não tem zoom: se o animal não couber,
+        afaste-se; se estiver pequeno, chegue mais perto.
       </p>
 
       <TiltIndicator tiltDeg={tilt} beta={beta} gamma={gamma} maxTilt={maxTilt} />
